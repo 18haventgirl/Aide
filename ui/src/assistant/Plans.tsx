@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react';
 import { toApiError } from '../lib/api-errors';
-import { ArrowLeft, ArrowRight, Bell, BellOff, CalendarClock, Check, ChevronRight, Circle, CircleCheck, Clock3, ExternalLink, FilePenLine, FileText, History, ListChecks, Plus, RotateCcw, Search, Sparkles, Trash2, Undo2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Bell, BellOff, CalendarClock, CalendarDays, Check, ChevronRight, Circle, CircleCheck, Clock3, ExternalLink, FilePenLine, FileText, History, ListChecks, Plus, RotateCcw, Search, Sparkles, Trash2, Undo2 } from 'lucide-react';
 import type { ModelTarget } from '../studio/Navigation';
 import { Modal } from '../studio/Reader';
 import { personalApi, useOperation } from './api';
+import { calendarItems } from './calendar';
 import { activeRefs, dateTime, examples, interval, stepInput, type Manage, type Memory, type MemoryRef, type Plan, type Step } from './domain';
 import { Destination, Generating, type PlanRequest } from './Planner';
 import { MemoryPicker, type MemoryRequest } from './Memory';
 
 export type Request = PlanRequest | MemoryRequest | { kind: 'delivery' | 'note'; plan: Plan; step: Step } |
+  { kind: 'calendar'; plan: Plan; now: string } |
   { kind: 'confirm'; plan: Plan; action: 'delete' | 'undo' };
 
 export type Actions = {
@@ -182,6 +184,8 @@ function Detail({ plan, actions, now }: { plan: Plan; actions: Actions; now: str
           {plan.events.length === 10 && <small>显示最近 10 次操作</small>}
         </section>
         <section className="pa-card pa-stack pa-control">
+          {open && calendarItems(plan, now).length > 0 && <button className="pa-plain" onClick={() => actions.edit({ kind: 'calendar', plan, now })}>
+            <CalendarDays size={16} />导出到日历</button>}
           {plan.can_undo && <button className="pa-plain" onClick={() => actions.edit({ kind: 'confirm', plan, action: 'undo' })}><Undo2 size={15} />撤回整批待办</button>}
           <button className="pa-plain" onClick={() => actions.edit({ kind: 'confirm', plan, action: 'delete' })}><Trash2 size={15} />删除计划</button>
           {!draft && <p>删除计划会保留所有已创建的待办和笔记。{!plan.can_undo && '待办已发生变化，整批撤回已关闭。'}</p>}

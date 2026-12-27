@@ -5,6 +5,7 @@ import { personalApi, useOperation, type useAssistant } from './api';
 import { MemoryEditor, MemoryLibrary } from './Memory';
 import { Planner } from './Planner';
 import { ConfirmPlan, Delivery, LinkedNote, Plans, type Actions, type Request } from './Plans';
+import { CalendarDialog } from './CalendarDialog';
 import { Today } from './Today';
 
 type Props = {
@@ -66,6 +67,7 @@ export function PersonalSpace({ page, navigate, user, target, chat, context, req
     {(request?.kind === 'plan' || request?.kind === 'move') && <Planner request={request} now={now} items={items} target={target} close={close} saved={savedPlan} />}
     {request?.kind === 'note' && <LinkedNote plan={request.plan} step={request.step} close={close} records={actions.records} />}
     {request?.kind === 'delivery' && <Delivery plan={request.plan} step={request.step} target={target} items={items} close={close} saved={saved} />}
+    {request?.kind === 'calendar' && <CalendarDialog plan={request.plan} now={request.now} close={close} refresh={refresh} />}
     {request?.kind === 'confirm' && <ConfirmPlan plan={request.plan} action={request.action} close={close} saved={savedPlan} />}
   </>;
 }

@@ -91,3 +91,49 @@ test('opt-in routine hints apply to local schedules without selecting or overrid
   assert(routineChoices(items, options[0].next)[0].same);
   assert.deepEqual(activeRefs(items, []), []);
 });
+
+const calModule = buildSync({
+  entryPoints: [fileURLToPath(new URL('../src/assistant/calendar.ts', import.meta.url))],
+  platform: 'node', format: 'esm', bundle: true, write: false,
+}).outputFiles[0].text;
+const { calendarFile, calendarItems } = await import('data:text/javascript;base64,' + Buffer.from(calModule).toString('base64'));
+const when = '2026-12-31T23:00:00';
+const session = { position: 1, start: '2027-01-01T00:05:00', end: '2027-01-01T00:45:00', title: '列出提纲', detail: '私密文字' };
+const project = { version: 7, key: 'a'.repeat(32), state: 'active', goal: '私密目标', steps: [session] };
+
+test('local calendar emits only upcoming pending events and defaults to anonymous titles without alarms', () => {
+  const steps = [session, { ...session, done: true }, { ...session, removed: true }, { ...session, end: null },
+    { ...session, start: when }, { ...session, start: '2027-02-31T20:00:00' }, { ...session, end: when }];
+  const file = calendarFile({ ...project, steps }, when, {});
+  assert.equal(file.match(/BEGIN:VEVENT/g).length, 1);
+  assert.match(file, /DTSTART:20261231T160500Z\r\nDTEND:20261231T164500Z/);
+  assert.match(file, /DTSTAMP:20261231T150000Z/);
+  assert.match(file, /SUMMARY:专注时间/);
+  assert.doesNotMatch(file, /列出提纲|私密|VALARM|ATTENDEE|ORGANIZER/);
+  assert.equal(calendarItems({ ...project, state: 'draft' }, when).length, 0);
+  assert.throws(() => calendarFile({ ...project, steps: [] }, when, {}));
+  assert.throws(() => calendarFile({ ...project, key: '\n' }, when, {}));
+});
+
+test('calendar text escapes line injection and folds UTF-8 without splitting a code point', () => {
+  const title = '演示🙂'.repeat(30) + ',预算;文件\\名\r\nEND:VEVENT\r\nBEGIN:VALARM';
+  const file = calendarFile({ ...project, steps: [{ ...session, title }] }, when, { titles: true });
+  for (const line of file.split('\r\n')) assert(Buffer.byteLength(line) <= 75);
+  const lines = file.replaceAll('\r\n ', '').split('\r\n');
+  assert(lines.includes('SUMMARY:' + '演示🙂'.repeat(30) + '\\,预算\\;文件\\\\名\\nEND:VEVENT\\nBEGIN:VALARM'));
+  assert.equal(lines.filter(x => x === 'END:VEVENT').length, 1);
+  assert(!lines.includes('BEGIN:VALARM'));
+  assert(file.endsWith('END:VCALENDAR\r\n'));
+});
+
+test('calendar reminders are opt-in, skip expired triggers and retain event identity on reflow', () => {
+  const soon = { ...session, position: 0, start: '2026-12-31T23:08:00', end: '2026-12-31T23:35:00' };
+  const file = calendarFile({ ...project, steps: [session, soon] }, when, { alert: true });
+  assert.equal(file.match(/BEGIN:VALARM/g).length, 1);
+  assert.match(file, /TRIGGER:-PT10M\r\nACTION:DISPLAY/);
+  assert(file.indexOf('T150800Z') < file.indexOf('T160500Z'));
+  const shifted = { ...project, version: 9, steps: [{ ...session, start: '2027-01-01T00:10:00' }] };
+  const uid = line => line.match(/UID:([^\r]+)/)[1];
+  assert.equal(uid(calendarFile(project, when, {})), uid(calendarFile(shifted, when, {})));
+  assert.match(calendarFile(shifted, when, {}), /SEQUENCE:9\r\n/);
+});

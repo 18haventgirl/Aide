@@ -85,3 +85,11 @@
   .pa-project-foot .pa-plain { margin-left: auto; }
   .pa-library, .pa-tools, .pa-library .pa-grid-memory, .pa-projects { gap: 14px; }
 }
+
+.pa-export > strong { display: flex; gap: 9px; align-items: center; font-weight: 600; }
+.pa-export > strong svg { color: var(--a-blue); }
+.pa-export ol { background: #f4f7fd; border-radius: 13px; padding: 5px 16px; }
+.pa-export li { padding: 12px 0; font-size: 14px; line-height: 1.65; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px 12px; }
+.pa-export li + li { border-top: 1px solid #dde5f2; }
+.pa-export li span { overflow-wrap: anywhere; }
+.pa-export time { color: var(--a-muted); font-variant-numeric: tabular-nums; }
