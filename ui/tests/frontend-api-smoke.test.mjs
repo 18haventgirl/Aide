@@ -115,9 +115,15 @@ test('frontend client contracts against the local preview API', { skip: !baseURL
   await t.test('empty parsing requests fail validation before a model call', async () => {
     assert.equal(await statusOf(() => api.medicalDocumentAPI.parseText('')), 422);
   });
-  await t.test('chat receives the server welcome through the frontend proxy', {
-    skip: process.env.AIDE_SMOKE_WS === '1' ? false : 'Set AIDE_SMOKE_WS=1 with the local MCP service running',
-  }, async () => {
+  const agents = process.env.AIDE_SMOKE_WS === '1';
+  await t.test(agents ? 'chat verifies the authenticated WebSocket welcome' : 'core advertises no agent transport', async () => {
+    const capabilities = await request(() => api.apiClient.get('/api/capabilities'));
+    assert.equal(capabilities.data.agents, agents);
+    if (!agents) {
+      assert.equal(capabilities.data.chatTarget, undefined);
+      return;
+    }
+    assert.ok(capabilities.data.chatTarget?.origin);
     const { WebSocket: NodeSocket } = await import('ws');
     globalThis.WebSocket = class extends NodeSocket {
       constructor(url) { super(url, { headers: { Authorization: 'Bearer ' + api.AuthManager.getToken() } }); }

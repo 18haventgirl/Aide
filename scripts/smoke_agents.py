@@ -191,6 +191,10 @@ async def browser_check(base, auth_service):
            "AIDE_SMOKE_BASE_URL": base}
     await asyncio.to_thread(subprocess.run, ["node", "e2e/assistant.mjs"], cwd=ROOT / "ui", env=env,
                             check=True, timeout=120)
+    # Exercise the non-browser Bearer path with the same compiled client after
+    # the isolated browser has created a document and closed its cookie session.
+    await asyncio.to_thread(subprocess.run, ["node", "--test", "tests/frontend-api-smoke.test.mjs"],
+                            cwd=ROOT / "ui", env={**env, "AIDE_SMOKE_WS": "1"}, check=True, timeout=90)
 
 
 async def run(tmp: Path, external: bool, browser: bool):
