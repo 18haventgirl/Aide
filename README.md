@@ -1,230 +1,116 @@
-# Aide — 智能个人日常助手
+# Aide · 能回到原文的个人健康档案
 
-一个基于 Python 后端和 React 前端的多智能体个人日常助手，集成 MCP 协议与 RAG 知识检索，帮助用户管理日常任务、笔记、对话，并提供智能化服务。
+[![Verify Aide](https://github.com/18haventgirl/Aide/actions/workflows/verify.yml/badge.svg?branch=feature%2Faide-evidence-studio)](https://github.com/18haventgirl/Aide/actions/workflows/verify.yml?query=branch%3Afeature%2Faide-evidence-studio)
 
-## 病历解析
+上次复诊时的过敏史，哪些是病历原文，哪些是自己后来补的？Aide 把病历、日常测量和个人记录放在同一条时间线上。点开一个答案，可以核对它来自哪次就诊、哪一行原文，以及后来改过什么。
 
-登录后点击顶部 **病历解析**，上传门诊病历或出院小结，也可以粘贴原文。解析后逐项查看原文依据、修正信息，并确认日期后保存到 **个人数据 → 身体状况**。页面提供明确标注的虚构样例；专门的 Medical Record Parser Agent 也可以整理对话中粘贴的病历。
+**[下载离线演示](https://github.com/18haventgirl/Aide/raw/refs/heads/feature/aide-evidence-studio/demo/Aide-demo.zip)** · [查看一页复诊清单](docs/assets/studio/checklist.pdf) · [部署与恢复](docs/deployment.md) · [评测与复现](docs/quality.md) · [一页项目介绍](docs/assets/studio/portfolio.pdf) · [项目讲解](docs/portfolio.md)
 
-支持 TXT、DOCX、文字 PDF，以及需要 OCR 的 PNG、JPG、JPEG、扫描 PDF 和混合 PDF。图片与扫描页需要安装 `backend/requirements-medical-parser-ocr.txt`。模型默认复用现有 `OPENAI_*` 配置。手动测试可按[病历解析指南](docs/medical-record-parser.md#验证与边界)生成虚构样例，再从 `logs/parser-format-matrix/` 选择文件上传。各格式的实测结果见[文件格式验证记录](docs/medical-record-parser-validation.md)。
+![Aide 真实界面。左侧是两周体温趋势和时间线，右侧按时间列出三次就诊的咳嗽记录。](docs/assets/studio/overview.png)
 
-## 项目结构 (Project Structure)
+## 一分钟走完一次复诊准备
 
-```
-ai-personal-daily-assistant/
-├── backend/                          # Python 后端服务 (Python backend service)
-│   ├── agent/                       # AI 代理模块 (AI agent modules)
-│   │   ├── agent_session.py         # 代理会话管理
-│   │   ├── example_usage.py         # 使用示例
-│   │   ├── personal_assistant_manager.py  # 个人助手管理器
-│   │   └── personal_assistant.py    # 个人助手核心
-│   ├── api/                         # API 接口 (API endpoints)
-│   │   ├── admin_api.py             # 管理员接口
-│   │   ├── auth_api.py              # 认证接口
-│   │   ├── conversation_api.py      # 对话接口
-│   │   ├── note_api.py              # 笔记接口
-│   │   ├── system_api.py            # 系统接口
-│   │   ├── todo_api.py              # 待办事项接口
-│   │   └── websocket_api.py         # WebSocket 接口
-│   ├── core/                        # 核心功能模块 (Core functionality)
-│   │   ├── auth_core/               # 认证核心
-│   │   ├── database_core/           # 数据库核心
-│   │   ├── http_core/               # HTTP 核心
-│   │   ├── vector_core/             # 向量数据库核心
-│   │   ├── web_socket_core/         # WebSocket 核心
-│   │   └── performance_manager.py   # 性能管理器
-│   ├── mcp-serve/                   # MCP 服务 (MCP Services)
-│   │   ├── mcp_server.py            # MCP 服务器
-│   │   ├── news_tools.py            # 新闻工具
-│   │   ├── recipe_tools.py          # 食谱工具
-│   │   ├── user_data_tools.py       # 用户数据工具
-│   │   └── weather_tools.py         # 天气工具
-│   ├── remote_api/                  # 远程 API 客户端 (Remote API clients)
-│   │   ├── jsonplaceholder/         # JSON Placeholder API
-│   │   ├── news/                    # 新闻 API
-│   │   ├── recipe/                  # 食谱 API
-│   │   └── weather/                 # 天气 API
-│   ├── service/                     # 业务服务层 (Business service layer)
-│   │   ├── models/                  # 数据模型
-│   │   ├── services/                # 具体服务实现
-│   │   └── service_manager.py       # 服务管理器
-│   ├── main.py                      # 主入口文件 (Main entry point)
-│   ├── requirements.txt             # Python 依赖包
-│   └── env.example                  # 环境变量示例文件
-├── ui/                              # 前端界面 (Frontend UI - React)
-│   ├── src/                         # 源代码目录
-│   │   ├── components/              # React 组件
-│   │   │   ├── ui/                  # UI 基础组件
-│   │   │   ├── Chat.tsx             # 聊天组件
-│   │   │   ├── ConversationList.tsx # 对话列表
-│   │   │   ├── notes-panel.tsx      # 笔记面板
-│   │   │   ├── todos-panel.tsx      # 待办事项面板
-│   │   │   └── ...                  # 其他组件
-│   │   ├── pages/                   # 页面组件
-│   │   │   ├── Dashboard.tsx        # 仪表板页面
-│   │   │   └── Login.tsx            # 登录页面
-│   │   ├── hooks/                   # React Hooks
-│   │   ├── lib/                     # 工具库
-│   │   ├── services/                # 前端服务
-│   │   ├── store/                   # 状态管理
-│   │   └── main.tsx                 # 入口文件
-│   ├── package.json                 # Node.js 依赖配置
-│   ├── vite.config.ts               # Vite 配置文件
-│   └── tailwind.config.js           # Tailwind CSS 配置
-└── README.md                        # 项目说明文档
-```
+解压后，用桌面浏览器打开 `Aide-demo.html`。文件约 434 KiB，无需安装、登录或模型密钥。也可以克隆仓库，直接打开 [demo 目录里的 HTML](demo/Aide-demo.html)。演示内置 20 条虚构记录，断网可用，刷新后重置。请勿输入真实个人信息。
 
-## 后端环境配置与运行 (Backend Environment Setup & Running)
+1. 点击 **体温筛选**。14 次测量中有 4 次高于 37.5 ℃。换成“上周体温最高是哪天”，打开命中的测量记录。
+2. 点击 **过敏史**，选择 **11/08 · 人工更正**。左侧显示本人补充的内容，右侧高亮更正前的原文。将它加入复诊清单。
+3. 打开 **就诊对比**。11 月 15 日未记录原文诊断，因此该行标为“单侧缺失”。点击任一有内容的字段都能回查。
+4. 去 **复诊清单** 添加近期摘要和一个问题。选择要带走的内容，下载 Markdown，或通过浏览器打印成 PDF。
 
-### 前置要求 (Prerequisites)
+也可以问“我应该吃什么药”。档案检索会说明能力范围，不给出处方。演示中的相对日期以最新一条样例记录为准。
 
-- Conda（用于创建 Python 3.11 环境）
-- SQLite（默认）或 MySQL
-- ChromaDB（默认使用本地持久化存储）
+| [原文与更正](docs/assets/studio/provenance.png) | [两次就诊逐项对比](docs/assets/studio/comparison.png) |
+| --- | --- |
+| ![高亮第 1 页第 7 行，明确区分人工更正](docs/assets/studio/provenance.png) | ![逐项显示 6 处文字不同和 1 处单侧缺失](docs/assets/studio/comparison.png) |
 
-### 1. 创建 Conda 环境
+<details>
+<summary>查看手机端、数值检索和个人空间的 PDF 核对界面</summary>
 
-```powershell
-# 在项目根目录执行
-conda create -p .\backend\.venv python=3.11 pip
-conda activate .\backend\.venv
-```
+<p>
+  <img alt="移动端健康概览" src="docs/assets/studio/mobile.png" width="32%">
+  <img alt="移动端导入前核对病历" src="docs/assets/studio/import-mobile.png" width="32%">
+</p>
 
-### 2. 安装后端依赖
+![浏览器内按数值查找体温](docs/assets/studio/filtered.png)
 
-```powershell
-.\backend\.venv\python.exe -m pip install -r .\backend\requirements.txt
-```
+![个人空间中并排查看真实渲染的虚构测试 PDF 与可修改的字段](docs/assets/studio/pdf-review.png)
 
-### 3. 配置环境变量 (Configure Environment Variables)
+</details>
 
-在 `backend` 目录下创建 `.env` 文件：
+## 从演示到个人空间
+
+| 目标 | 入口 | 数据如何保存 |
+| --- | --- | --- |
+| 快速体验 | [单文件演示](demo/Aide-demo.html) | 仅在当前页面中处理示例，导出的文件由你保管 |
+| 在自己的电脑上使用 | [预编译运行包说明](docs/portable.md) | Python 3.11，首次安装依赖需要联网。默认使用 `data/aide.sqlite` |
+| 自托管 | 下方 Docker Compose 命令 | 服务只发布到本机回环地址。SQLite 保存在独立卷中 |
+| 开发与扩展 | [本地开发、OCR、模型和 MCP](docs/deployment.md) | 单独配置数据目录、依赖和模型端点 |
+
+在[分支构建记录](https://github.com/18haventgirl/Aide/actions/workflows/verify.yml?query=branch%3Afeature%2Faide-evidence-studio)中打开最近一次成功的运行，登录 GitHub 后可下载 `Aide-2.0.0.zip`。构建产物保留 30 天，也可从源码执行 `python scripts/package_release.py --verify` 生成，需先构建前端。
+
+### 用 Docker 运行核心版
 
 ```bash
-# 复制示例文件 (Copy example file)
-cp env.example .env
+git clone --branch feature/aide-evidence-studio --single-branch https://github.com/18haventgirl/Aide.git
+cd Aide
+docker compose up -d --build --wait
+docker compose exec aide python accounts.py create alex
 ```
 
-在 `.env` 文件中配置以下环境变量：
+按提示设置至少 12 位的密码。打开[个人空间](http://127.0.0.1:8000/login)或[示例空间](http://127.0.0.1:8000/demo)。没有预置账号。首次登录后可以记录一次测量，也可以在“病历解析”中选择示例文本，核对并确认后再回到概览检索。用 `docker compose stop` 停止服务并保留数据。
 
-```env
-# OpenAI API 配置 (OpenAI API Configuration)
-OPENAI_API_KEY=your_openai_api_key_here
-OPENAI_CHAT_MODEL=gpt-4
-OPENAI_EMBEDDING_MODEL=text-embedding-3-small
+Windows 源码版安装 Python 3.11 和 Node.js 24.14+ 后，可在仓库根目录先运行 `.\start.bat create alex`，再运行 `.\start.bat`。macOS 和 Linux 对应使用 `python3.11 scripts/aide.py create alex` 和 `python3.11 scripts/aide.py`。
 
-# 新闻 API 配置 (News API Configuration)
-NEWS_API_TOKEN=your_news_api_token_here
+## 三个关键设计
 
-# 数据库配置 (Database Configuration)
-DB_TYPE=sqlite
-SQLITE_PATH=./aide.db
+### 让引用跟着版本走
 
-# ChromaDB 向量数据库配置 (ChromaDB Vector Database Configuration)
-CHROMA_CLIENT_MODE=local
-CHROMA_PERSIST_DIR=./chroma_db
+导入先形成草稿。确认时，文档、档案记录和历史版本在同一事务中提交。引用由 `记录 ID + 修订号 + 字段名` 定位。档案刷新时，工作区会移除已经失效的引用，避免旧清单悄悄引用新值。个人空间在确认打印或下载时会重新读取快照。若另一台设备已经更正了记录或移除了原文，本次导出会暂停，请用户重新核对。清单中的手写问题留在浏览器内。
 
-# 可选：仅在本地开发时启用离线测试账号 admin / admin123456
-NODE_ENV=development
-AIDE_ENABLE_LOCAL_TEST_LOGIN=true
+### 在浏览器里回答可核对的问题
+
+服务端按当前账号返回已确认字段的有限快照。浏览器在 Web Worker 中结合中文二元词、BM25 和字段意图，用倒数排名融合（RRF）合并候选。日期、测量单位和数值条件独立校验。比如搜索体温峰值时，备注里的数字不会参与排序。无法确认的复合条件会提示拆分。
+
+### 把外部模型放在可选路径上
+
+核心版可独立处理文本、DOCX 和文字 PDF。扩展环境支持本机 OCR、经确认的外部模型解析以及 Agent 对话。聊天使用同源 WebSocket，服务端绑定账号、限制并发、支持取消。默认 MCP 进程内运行，个人工具不向 MCP 客户端公开。启用外部模型会改变数据流向，请先阅读[使用边界](docs/deployment.md#模型与数据流向)。
+
+```mermaid
+flowchart LR
+    A["上传或粘贴"] --> B["提取原文与页行"]
+    B --> C["核对草稿"]
+    C --> D[("SQLite · 版本与历史")]
+    E["日常测量"] --> D
+    D --> F["当前账号的字段快照"]
+    F --> G["Web Worker 检索"]
+    G --> H["回看原文 / 比较就诊"]
+    H --> I["复诊清单 · PDF / Markdown"]
+    B -. "可选，用户确认目标" .-> J["外部解析服务"]
+    J -.-> C
 ```
 
-### 4. 运行后端服务
+## 用可复现的结果评价检索
 
-```powershell
-cd backend
-.\.venv\python.exe -m uvicorn main:app --host 127.0.0.1 --port 8000
-```
+固定虚构档案有 20 条记录和 74 个可索引字段。下表来自[公开的 55 道开发回归题](ui/eval/questions.json)。两种模式共用日期、类型和越界处理规则。
 
-Windows 推荐从项目根目录运行 `启动Aide.ps1`，以隐藏窗口启动或复用本项目的前端、API 和 MCP；脚本核验进程路径，不会把其他程序占用的端口当作 Aide。前端默认从 3000–3010 选择空闲端口，有已运行的 Aide 前端时优先复用，**访问地址以脚本输出为准**。8000/8002 若被其他程序占用则明确失败，不终止占用者。用 `启动Aide.ps1 -Status` 查看本项目进程；实际地址和 PID 保存在本机 `logs/aide-runtime.json`。
+| 检查项 | BM25 基线 | 字段检索 + BM25 + RRF |
+| --- | ---: | ---: |
+| 单字段问题首条命中目标版本与字段 | 23 / 30 | **30 / 30** |
+| 多字段问题返回集合完全一致 | 2 / 5 | **5 / 5** |
+| 档案中没有匹配记录时返回空结果 | 10 / 10 | 10 / 10 |
+| 越界问题按预期停止检索 | 10 / 10 | 10 / 10 |
 
-脚本在新建服务前检查模型地址的 TCP 可达性（这不验证密钥、模型权限或生成能力）；离线使用本地功能可加 `-AllowOffline`。Node 默认使用 PATH，也支持 `-NodePath 'C:\path\node.exe'` 或 `AIDE_NODE_EXE`。日志按启动时间分别保存于 `logs/`。脚本启动的 API 复用其管理的 MCP；直接运行 uvicorn 时仍由 API 管理 MCP。旧 `start.bat` 保留，但未具备这些端口识别保护。
+另有 24 份程序生成的档案、336 项日期与数值断言。以上数据用于发现回归，无法推断真实人群表现或临床准确率。[评测口径、局限和执行命令](docs/quality.md)包含原始题目、性能测量范围和失败样例。
 
-## 前端环境配置与运行 (Frontend Environment Setup & Running)
+## 阅读代码
 
-### 前置要求 (Prerequisites)
+| 想了解 | 从这里开始 |
+| --- | --- |
+| 导入、文档核对和字段来源 | [解析模块](backend/medical_parser/) · [档案投影](backend/service/services/evidence_service.py) |
+| 时间范围、数值过滤和重排 | [日期](ui/src/studio/query.ts) · [测量](ui/src/studio/measurement.ts) · [检索](ui/src/studio/search.ts) |
+| 账号、流式响应和工具边界 | [会话](backend/core/auth_core/) · [WebSocket](backend/api/websocket_api.py) · [进程内 MCP](backend/agent/inprocess_mcp.py) |
+| 发布和故障恢复 | [容器](Dockerfile) · [备份](backend/backup.py) · [验证流水线](.github/workflows/verify.yml) |
 
-- Node.js 24（前端构建与回归测试使用 24.19.0）
-- npm 或 yarn
+本分支整合了既有的[病历版面与解析](https://github.com/18haventgirl/Aide/tree/5225b8737cd3747b5768524bcb73cb2bc01b11d4)和[健康历史与资料检索](https://github.com/18haventgirl/Aide/tree/35dac5ba178a64969429ef35ac12a893e3e141ec)两条开发线。[版本记录](CHANGELOG.md)区分已有工作、本次新增能力与尚未验证的部分。较早的规划、评估与访谈文档保留作历史资料，启动和部署以本页及当前部署手册为准。
 
-### 1. 安装前端依赖 (Install Frontend Dependencies)
-
-```bash
-# 进入前端目录 (Navigate to frontend directory)
-cd ui
-
-# 安装依赖 (Install dependencies)
-npm ci
-
-# 或使用 yarn (Or use yarn)
-yarn install
-```
-
-### 2. 连接本地后端
-
-工作台通过当前页面所在站点的 `/api` 读取数据，通过 `/ws` 连接聊天。开发环境由 [Vite 配置](ui/vite.config.ts)将两者转发到本机后端的 8000 端口。使用聊天功能时还需启动 8002 端口的 MCP 服务。
-
-### 3. 运行前端开发服务器 (Run Frontend Development Server)
-
-```bash
-# 在上一步的 ui 目录内启动开发服务器
-npm run dev
-
-# 或使用 yarn (Or use yarn)
-yarn dev
-```
-
-前端开发服务器默认运行在 `http://localhost:3000`
-
-### 4. 前端检查与生产构建
-
-```bash
-# 检查代码规范、TypeScript 类型并运行前端回归测试
-npm run check
-npm run build
-
-# 预览构建结果 (Preview build)
-npm run preview
-```
-
-2026-11-02 验证通过了 22 项前端回归和 11 项本机服务联调。要复测登录、令牌刷新、病历重开或聊天连接，请使用[前端验证记录中的联调命令](docs/frontend-quality-validation-20261102.md)。
-
-## 开发注意事项 (Development Notes)
-
-1. **ChromaDB 配置**: 本服务使用远程 ChromaDB，如果使用本地环境已安装 C++ 编译工具
-2. **API 密钥**: 请确保所有必需的 API 密钥都已正确配置
-3. **数据库连接**: 确保数据库服务正在运行并且连接信息正确
-4. **端口冲突**: 如果默认端口被占用，请在配置文件中修改端口设置
-
-## 功能特性 (Features)
-
-- 🤖 AI 智能对话助手
-- 📝 智能笔记管理
-- ✅ 待办事项管理
-- 🌤️ 天气信息查询
-- 📰 新闻资讯获取
-- 🍳 食谱推荐
-- 🔍 向量化语义搜索
-- 💬 实时 WebSocket 通信
-- 🔐 用户认证与授权
-
-## API 文档 (API Documentation)
-
-启动后端服务后，访问 `http://localhost:8000/docs` 查看完整的 API 文档。
-
-## 技术栈 (Tech Stack)
-
-**后端 (Backend):**
-- Python 3.8+
-- FastAPI
-- SQLAlchemy
-- SQLite（默认）或 MySQL
-- ChromaDB
-- OpenAI API
-
-**前端 (Frontend):**
-- React 18
-- TypeScript
-- Vite
-- Tailwind CSS
-- Redux Toolkit
+> Aide 用于整理和核对个人记录，不提供诊断、处方或急救服务。默认数据库、导出文件和备份未加密。使用真实数据前，请落实访问控制、加密存储、备份恢复与隐私审查。公网服务需单独配置 HTTPS 和严格的来源校验。
