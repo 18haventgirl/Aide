@@ -10,6 +10,7 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Set, Any
 from fastapi import WebSocket
+from starlette.websockets import WebSocketState
 import weakref
 
 from .models import (
@@ -156,11 +157,13 @@ class WebSocketConnectionManager:
         self.connection_info.pop(connection_id, None)
         
         # 关闭 WebSocket 连接 (Close WebSocket connection)
-        if websocket:
+        if (websocket and websocket.client_state is WebSocketState.CONNECTED
+                and websocket.application_state is WebSocketState.CONNECTED):
             try:
                 await websocket.close(code=code)
-            except Exception as e:
-                logger.error(f"关闭连接时发生错误 (Error closing connection): {e}")
+            except (OSError, RuntimeError):
+                # A concurrent peer close may have completed during the await.
+                logger.debug("WebSocket already closed")
         
         logger.info(f"连接已断开 (Connection disconnected): {connection_id}")
         

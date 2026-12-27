@@ -51,6 +51,7 @@ export interface ChatResponse {
   citations?: Citation[];
   knowledge_status?: string;
   raw_response?: string;
+  delta?: string;
   is_finished?: boolean;
   is_error?: boolean;
   error_message?: string;
@@ -61,7 +62,7 @@ export interface ChatResponse {
 export function parseChatResponse(raw: unknown): ChatResponse {
   if (!isRecord(raw)) return {};
   const result: ChatResponse = {};
-  for (const key of ['conversation_id', 'current_agent', 'knowledge_status', 'raw_response', 'error_message', 'type'] as const) {
+  for (const key of ['conversation_id', 'current_agent', 'knowledge_status', 'raw_response', 'delta', 'error_message', 'type'] as const) {
     if (typeof raw[key] === 'string') result[key] = raw[key];
   }
   for (const key of ['is_finished', 'is_error'] as const) {

@@ -157,6 +157,12 @@ test('malformed citation entries and non-text metadata cannot reach rendered sou
   assert.deepEqual(app.parseMessageMetadata('[1,2]'), {});
 });
 
+test('socket text deltas preserve whitespace and reject unexpected values', () => {
+  const event = { type: 'text_delta', conversation_id: 'a', current_agent: 'Triage Agent', delta: '\n  下一行' };
+  assert.deepEqual(app.parseChatResponse(event), event);
+  assert.equal(app.parseChatResponse({ type: 'text_delta', delta: {} }).delta, undefined);
+});
+
 test('stream envelopes normalize timestamps, preserve citations, and ignore malformed rows', () => {
   const response = app.parseChatResponse({ type: 'completion', final_response: {
     messages: [null, { content: '测试响应', agent: 'Parser' }],

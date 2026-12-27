@@ -101,7 +101,7 @@ class AgentSession:
             return True
             
         except Exception as e:
-            print(f"初始化会话管理器失败: {e}")
+            print(f"初始化会话管理器失败: {type(e).__name__}")
             return False
     
     async def _create_new_conversation(self, title: str) -> Optional[Conversation]:
@@ -125,7 +125,7 @@ class AgentSession:
             return conversation
             
         except Exception as e:
-            print(f"创建会话失败: {e}")
+            print(f"创建会话失败: {type(e).__name__}")
             return None
     
     async def _load_messages_to_cache(self):
@@ -149,7 +149,7 @@ class AgentSession:
             self._message_cache = messages
             
         except Exception as e:
-            print(f"加载消息缓存失败: {e}")
+            print(f"加载消息缓存失败: {type(e).__name__}")
             self._message_cache = []
     
     def _build_initial_state(self):
@@ -309,7 +309,7 @@ class AgentSession:
             return True
             
         except Exception as e:
-            print(f"保存消息失败: {e}")
+            print(f"保存消息失败: {type(e).__name__}")
             return False
     
     async def save_state(self, state: Dict[str, Any]) -> bool:
@@ -345,7 +345,7 @@ class AgentSession:
             return True
             
         except Exception as e:
-            print(f"保存状态失败: {e}")
+            print(f"保存状态失败: {type(e).__name__}")
             return False
     
     def get_recent_messages(self, limit: int = 10) -> List[Dict[str, Any]]:
@@ -412,7 +412,7 @@ class AgentSession:
             return False
             
         except Exception as e:
-            print(f"更新会话标题失败: {e}")
+            print(f"更新会话标题失败: {type(e).__name__}")
             return False
     
     def clear_cache(self):
@@ -445,7 +445,7 @@ class AgentSession:
             self._initialized = False
             
         except Exception as e:
-            print(f"关闭会话管理器失败: {e}")
+            print(f"关闭会话管理器失败: {type(e).__name__}")
     
     def __del__(self):
         """
@@ -542,7 +542,7 @@ class AgentSessionManager:
             return session.get_state()
             
         except Exception as e:
-            print(f"获取会话状态失败: {e}")
+            print(f"获取会话状态失败: {type(e).__name__}")
             return None
     
     async def save(self, conversation_id: str, state: Dict[str, Any]) -> bool:
@@ -571,7 +571,7 @@ class AgentSessionManager:
             return await session.save_state(state)
             
         except Exception as e:
-            print(f"保存会话状态失败: {e}")
+            print(f"保存会话状态失败: {type(e).__name__}")
             return False
 
     async def update_conversation_title(self, conversation_id: str, title: str) -> bool:
@@ -593,7 +593,7 @@ class AgentSessionManager:
             return await session.update_conversation_title(title)
             
         except Exception as e:
-            print(f"更新会话标题失败: {e}")
+            print(f"更新会话标题失败: {type(e).__name__}")
             return False
     
     async def create_conversation(self, conversation_id: str, title: str = "New Conversation") -> bool:
@@ -626,7 +626,7 @@ class AgentSessionManager:
             return False
             
         except Exception as e:
-            print(f"创建会话失败: {e}")
+            print(f"创建会话失败: {type(e).__name__}")
             return False
     
     def get_conversation_info(self, conversation_id: str) -> Optional[Dict[str, Any]]:
@@ -679,7 +679,7 @@ class AgentSessionManager:
             return True
             
         except Exception as e:
-            print(f"移除会话失败: {e}")
+            print(f"移除会话失败: {type(e).__name__}")
             return False
     
     def close(self):
@@ -698,7 +698,7 @@ class AgentSessionManager:
             self._closed = True
             
         except Exception as e:
-            print(f"关闭会话管理器失败: {e}")
+            print(f"关闭会话管理器失败: {type(e).__name__}")
     
     def __del__(self):
         """

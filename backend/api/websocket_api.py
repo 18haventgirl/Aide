@@ -7,11 +7,9 @@ WebSocket API模块
 import asyncio
 import json
 import logging
-import os
 from typing import Optional, Dict, Any, List
 from datetime import datetime
 from uuid import uuid4
-from asyncio import create_task
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, HTTPException
 from pydantic import BaseModel
@@ -22,19 +20,18 @@ from core.auth_core.middleware import get_token_from_request, trusted_origin
 
 # 导入服务管理器
 from service.service_manager import service_manager
+from service.services.health_time import china_local_datetime
 
 # 导入agent相关模块
-from agent.personal_assistant_manager import PersonalAssistantManager, PersonalAssistantContext
+from agent.personal_assistant_manager import PersonalAssistantContext
 from agent.agent_session import AgentSessionManager
-from core.database_core import DatabaseClient
 from agents import Runner
-from openai.types.responses import ResponseTextDeltaEvent
 from agents.items import ItemHelpers, MessageOutputItem, HandoffOutputItem, ToolCallItem, ToolCallOutputItem
-from agents import Handoff
 
 # 导入WebSocket核心模块
 from core.web_socket_core import (
     connection_manager,
+    WebSocketMessageHandler,
     WebSocketMessage,
     MessageType,
     UserInfo,
@@ -201,757 +198,119 @@ def get_session_manager_for_user(user_id: int) -> AgentSessionManager:
 # 流式处理函数
 # =========================
 
-async def _process_stream_with_concurrent_handling(
-    agent, input_items, context, connection_id: str, user_id: str, 
-    conversation_id: str, agent_session, session_manager
+def _stream_update(event, response: ChatResponse) -> dict | None:
+    """Accumulate the authoritative final answer, sending only incremental changes.
+
+    Never echo raw tool arguments/results or user context with every token. The
+    client receives tool names, handoffs and independently extracted citations.
+    """
+    if event.type in ("raw_response_event", "stream_event"):
+        if getattr(event.data, "type", "") == "response.output_text.delta" and event.data.delta:
+            return {"type": "text_delta", "delta": event.data.delta}
+        return None
+    if event.type != "run_item_stream_event":
+        return None
+
+    item = event.item
+    if isinstance(item, MessageOutputItem):
+        text = ItemHelpers.text_message_output(item)
+        if text:
+            response.messages.append(MessageResponse(content=text, agent=item.agent.name))
+        return None
+    if isinstance(item, HandoffOutputItem):
+        source, target = item.source_agent.name, item.target_agent.name
+        response.current_agent = target
+        change = AgentEvent(
+            id=uuid4().hex, type="handoff", agent=source, content=f"{source} → {target}",
+            metadata={"source_agent": source, "target_agent": target},
+        )
+    elif isinstance(item, ToolCallItem):
+        change = AgentEvent(id=uuid4().hex, type="tool_call", agent=item.agent.name,
+                            content=getattr(item.raw_item, "name", None) or "tool")
+    elif isinstance(item, ToolCallOutputItem):
+        metadata = medical_response_metadata(item.output)
+        if metadata:
+            response.knowledge_status = metadata["knowledge_status"]
+            response.citations = metadata["citations"]
+            response.medical_urgency = metadata["medical_urgency"]
+            response.medical_scope = metadata["medical_scope"]
+        change = AgentEvent(id=uuid4().hex, type="tool_output", agent=item.agent.name,
+                            content="工具已返回结果")
+    else:
+        return None
+    response.events.append(change)
+    return {"type": "activity", "events": [event.model_dump() for event in response.events]}
+
+
+async def handle_stream_chat(
+    user_id: str, message: str, connection_id: str, authenticated_user: Optional[Dict[str, Any]] = None,
+    conversation_id: Optional[str] = None, mode: Optional[str] = None,
 ) -> None:
-    """
-    并发流式处理函数 - 优化多用户性能
-    
-    将流式处理进一步细化，减少阻塞时间，提高并发性能
-    """
+    """One owner task drives the SDK, socket backpressure and ordered persistence."""
+    await ensure_services_initialized()
+    manager = get_session_manager_for_user(int(user_id))
+    context = initialize_context(int(user_id)).model_copy(deep=True)
+    agent = _get_agent_by_name("Medical Health Agent" if mode == "medical" else "Triage Agent")
+    cid = conversation_id or uuid4().hex
+    context.conversation_id = cid
+    session = await manager.get_session(cid)
+    if session is None:
+        raise RuntimeError("Conversation unavailable")
+    session.set_context(context)
+    session.set_current_agent(agent.name)
+    if not await session.save_message(message, "user"):
+        raise RuntimeError("Cannot persist message before running tools")
+    context.health_message_id = session.last_saved_user_message_id
+    context.health_reference_at = china_local_datetime()
+
+    # save_message maintains the window. Never overwrite it with just the most
+    # recent pair or append the answer twice via save_state.
+    history = list(session.get_state()["input_items"])
+    if len(history) == 1:
+        await session.update_conversation_title(" ".join(message.split())[:24])
+    response = ChatResponse(
+        conversation_id=cid, current_agent=agent.name, messages=[], events=[],
+        context=context.model_dump(), agents=_build_agents_list(), raw_response="",
+    )
+
+    async def send(content: dict) -> None:
+        sent = await connection_manager.send_to_connection(connection_id, WebSocketMessage(
+            type=MessageType.AI_RESPONSE, sender_id="system", room_id=f"user_{user_id}_room",
+            content={"conversation_id": cid, "current_agent": response.current_agent, **content},
+        ))
+        if not sent:
+            raise ConnectionError("WebSocket disconnected")
+
+    await send({"type": "started", "agents": response.agents, "events": []})
+    result = Runner.run_streamed(agent, input=history, context=context)
     try:
-        # 初始化响应对象
-        chat_response = ChatResponse(
-            conversation_id=conversation_id,
-            current_agent=agent.name,
-            messages=[],
-            raw_response="",
-            events=[],
-            context=context.model_dump(),
-            agents=_build_agents_list(),
-            guardrails=[]
-        )
-        # 启动流式处理
-        try:
-            result = Runner.run_streamed(agent, input=input_items, context=context)
-        except Exception as runner_error:
-            logger.error(f"❌ 用户 {user_id} Runner.run_streamed 失败: {type(runner_error).__name__}")
-            chat_response.is_error = True
-            chat_response.error_message = _friendly_ai_error(runner_error)
-            chat_response.is_finished = True
-            
-            # 直接发送错误响应
-            room_id = f"user_{user_id}_room"
-            error_message = WebSocketMessage(
-                type=MessageType.AI_RESPONSE,
-                content={
-                    "type": "completion",
-                    "final_response": chat_response.model_dump(),
-                    "message": "AI处理启动失败"
-                },
-                sender_id="system",
-                receiver_id=None,
-                room_id=room_id
-            )
-            
-            try:
-                await connection_manager.send_to_connection(connection_id, error_message)
-                logger.info(f"✅ 用户 {user_id} Runner错误消息已发送")
-            except Exception as send_error:
-                logger.error(f"❌ 用户 {user_id} 发送Runner错误消息失败: {type(send_error).__name__}")
-            
-            return
-        
-        # 用于收集助手回复的内容
-        assistant_messages = []
-        
-        # 获取用户房间ID
-        room_id = f"user_{user_id}_room"
-        
-        # 创建并发处理队列
-        response_queue = asyncio.Queue(maxsize=64)
-        db_save_queue = asyncio.Queue(maxsize=8)
-        
-        # 启动并发处理任务
-        response_sender_task = create_task(
-            _concurrent_response_sender(response_queue, connection_id)
-        )
-        db_saver_task = create_task(
-            _concurrent_db_saver(db_save_queue, agent_session)
-        )
-        
-        try:
-            # 处理流式事件 - 使用更高效的事件处理
-            async for event in result.stream_events():
-                # 并发处理事件，不阻塞主循环
-                await _handle_stream_event_concurrent(
-                    event, chat_response, assistant_messages, room_id, 
-                    response_queue, db_save_queue
-                )
-                
-                # 让出控制权，允许其他任务运行
-                await asyncio.sleep(0)
-            
-            # 标记完成
-            chat_response.is_finished = True
+        async for event in result.stream_events():
+            update = _stream_update(event, response)
+            if update:
+                await send(update)
+    except (asyncio.CancelledError, Exception):
+        # The SDK starts its own producer. Cancel that too on timeout, socket
+        # failure or explicit stop, even if we were blocked sending a delta.
+        result.cancel()
+        raise
 
-            # 保存最终回复
-            if assistant_messages:
-                full_assistant_response = "\n".join(assistant_messages)
-                await db_save_queue.put(("final_message", {
-                    "content": full_assistant_response,
-                    "extra_data": {
-                        "citations": chat_response.citations,
-                        "knowledge_status": chat_response.knowledge_status,
-                        "medical_urgency": chat_response.medical_urgency,
-                        "medical_scope": chat_response.medical_scope,
-                    } if chat_response.knowledge_status else None,
-                }))
-            
-            # 发送完成消息
-            completion_message = WebSocketMessage(
-                type=MessageType.AI_RESPONSE,
-                content={
-                    "type": "completion",
-                    "final_response": chat_response.model_dump(),
-                    "message": "对话完成"
-                },
-                sender_id="system",
-                receiver_id=None,
-                room_id=room_id
-            )
-            await response_queue.put(completion_message)
-            
-            # 等待所有任务完成
-            await response_queue.put(None)  # 停止信号
-            await db_save_queue.put(None)   # 停止信号
-            
-            await asyncio.gather(response_sender_task, db_saver_task, return_exceptions=True)
-            
-            # 保存会话状态
-            final_state = {
-                "input_items": [
-                    {"content": input_items[-1]["content"], "role": "user"},
-                    {"content": "\n".join(assistant_messages), "role": "assistant"}
-                ] if assistant_messages else [{"content": input_items[-1]["content"], "role": "user"}],
-                "context": context,
-                "current_agent": chat_response.current_agent
-            }
-            
-            await session_manager.save(conversation_id, final_state)
+    if not response.messages:
+        raise RuntimeError("Empty assistant response")
+    response.raw_response = "\n".join(item.content for item in response.messages)
+    metadata = None
+    if response.knowledge_status:
+        metadata = response.model_dump(include={
+            "citations", "knowledge_status", "medical_urgency", "medical_scope",
+        })
+    session.set_current_agent(response.current_agent)
+    if not await session.save_message(response.raw_response, "assistant", extra_data=metadata):
+        raise RuntimeError("Cannot persist assistant response")
 
-            # 根据用户聊天记录，生成会话标题
-            logger.debug("更新会话标题，历史消息数: %d", len(input_items))
-            conversation_title_agent = _get_agent_by_name("Conversation Title Agent")
-            if len(input_items) > 1 and len(input_items) < 5:
-                title_result = await Runner.run(conversation_title_agent, input=input_items)
-                await session_manager.update_conversation_title(conversation_id, title_result.final_output)
+    # A completion is a commit acknowledgement. There must be no pending title
+    # request, asynchronous write or further terminal event after this send.
+    response.is_finished = True
+    await send({"type": "completion", "final_response": response.model_dump(), "message": "对话完成"})
 
-            logger.info(f"✅ 用户 {user_id} 流式处理完成")
-            
-        except Exception as stream_error:
-            logger.error(f"❌ 用户 {user_id} 流式处理错误: {type(stream_error).__name__}")
-            # 停止队列处理
-            try:
-                await response_queue.put(None)
-                await db_save_queue.put(None)
-
-                # 等待并发任务完成或取消
-                await asyncio.gather(response_sender_task, db_saver_task, return_exceptions=True)
-            except Exception as cleanup_error:
-                logger.error(f"❌ 用户 {user_id} 清理并发任务失败: {type(cleanup_error).__name__}")
-
-            chat_response.is_error = True
-            chat_response.error_message = _friendly_ai_error(stream_error)
-            chat_response.is_finished = True
-
-            error_message = WebSocketMessage(
-                type=MessageType.AI_RESPONSE,
-                content={
-                    "type": "completion",
-                    "final_response": chat_response.model_dump(),
-                    "message": "处理过程中发生错误"
-                },
-                sender_id="system", receiver_id=None, room_id=room_id
-            )
-            try:
-                await connection_manager.send_to_connection(connection_id, error_message)
-            except Exception as send_error:
-                logger.error(f"❌ 用户 {user_id} 发送完成消息失败: {type(send_error).__name__}")
-            
-        finally:
-            # 确保清理任务（检查任务是否存在）
-            tasks_to_cleanup = []
-            if 'response_sender_task' in locals() and not response_sender_task.done():
-                response_sender_task.cancel()
-                tasks_to_cleanup.append(response_sender_task)
-            if 'db_saver_task' in locals() and not db_saver_task.done():
-                db_saver_task.cancel()
-                tasks_to_cleanup.append(db_saver_task)
-                
-            # 再次尝试等待任务结束
-            if tasks_to_cleanup:
-                try:
-                    await asyncio.gather(*tasks_to_cleanup, return_exceptions=True)
-                    logger.debug(f"✅ 用户 {user_id} 并发任务已清理")
-                except Exception as final_cleanup_error:
-                    logger.error(f"❌ 用户 {user_id} 最终清理失败: {final_cleanup_error}")
-                   
-                
-    except Exception as e:
-        logger.error(f"❌ 用户 {user_id} 并发流式处理失败: {type(e).__name__}")
-        
-        # 创建错误响应
-        error_chat_response = ChatResponse(
-            conversation_id=conversation_id,
-            current_agent=agent.name if agent else "Unknown",
-            messages=[],
-            raw_response="",
-            events=[],
-            context=context.model_dump() if context else {},
-            agents=_build_agents_list(),
-            guardrails=[],
-            is_error=True,
-            error_message=_friendly_ai_error(e),
-            is_finished=True
-        )
-        
-        # 发送错误消息
-        room_id = f"user_{user_id}_room"
-        error_message = WebSocketMessage(
-            type=MessageType.AI_RESPONSE,
-            content={
-                "type": "completion",
-                "final_response": error_chat_response.model_dump(),
-                "message": "系统处理失败"
-            },
-            sender_id="system",
-            receiver_id=None,
-            room_id=room_id
-        )
-        
-        try:
-            await connection_manager.send_to_connection(connection_id, error_message)
-            logger.info(f"✅ 用户 {user_id} 外层错误消息已发送")
-        except Exception as send_error:
-            logger.error(f"❌ 用户 {user_id} 发送外层错误消息失败: {type(send_error).__name__}")
-        
-        # 不要再抛出异常，避免上层再次处理
-
-
-async def _concurrent_response_sender(response_queue: asyncio.Queue, connection_id: str):
-    """并发响应发送器"""
-    try:
-        while True:
-            message = await response_queue.get()
-            if message is None:  # 停止信号
-                break
-            
-            await connection_manager.send_to_connection(connection_id, message)
-            await asyncio.sleep(0)  # 让出控制权
-            
-    except Exception as e:
-        logger.error(f"响应发送器错误: {type(e).__name__}")
-
-
-async def _concurrent_db_saver(db_save_queue: asyncio.Queue, agent_session):
-    """并发数据库保存器"""
-    try:
-        while True:
-            item = await db_save_queue.get()
-            if item is None:  # 停止信号
-                break
-            
-            save_type, data = item
-            if save_type == "final_message":
-                if isinstance(data, dict):
-                    await agent_session.save_message(
-                        data.get("content", ""), "assistant",
-                        extra_data=data.get("extra_data"),
-                    )
-                else:
-                    await agent_session.save_message(data, "assistant")
-            
-            await asyncio.sleep(0)  # 让出控制权
-            
-    except Exception as e:
-        logger.error(f"数据库保存器错误: {type(e).__name__}")
-
-
-async def _handle_stream_event_concurrent(
-    event, chat_response, assistant_messages, room_id: str, 
-    response_queue: asyncio.Queue, db_save_queue: asyncio.Queue
-):
-    """并发处理单个流式事件"""
-    try:
-        # Handle raw responses event deltas
-        if event.type == "raw_response_event":
-            if hasattr(event.data, 'type') and event.data.type == 'response.output_text.delta':
-                if hasattr(event.data, 'delta') and event.data.delta:
-                    chat_response.raw_response += event.data.delta
-                    
-                    response_message = WebSocketMessage(
-                        type=MessageType.AI_RESPONSE,
-                        content=chat_response.model_dump(),
-                        sender_id="system",
-                        receiver_id=None,
-                        room_id=room_id
-                    )
-                    await response_queue.put(response_message)
-            return
-        
-        # Check if this is a streaming event
-        if event.type == "stream_event":
-            if hasattr(event.data, 'type') and event.data.type == 'response.output_text.delta':
-                if hasattr(event.data, 'delta') and event.data.delta:
-                    chat_response.raw_response += event.data.delta
-                    
-                    response_message = WebSocketMessage(
-                        type=MessageType.AI_RESPONSE,
-                        content=chat_response.model_dump(),
-                        sender_id="system",
-                        receiver_id=None,
-                        room_id=room_id
-                    )
-                    await response_queue.put(response_message)
-            return
-        
-        # Handle items
-        if event.type == "run_item_stream_event" and hasattr(event, 'item'):
-            item = event.item
-            
-            if isinstance(item, MessageOutputItem):
-                # 处理消息输出项
-                text = ItemHelpers.text_message_output(item)
-                message_response = MessageResponse(content=text, agent=item.agent.name)
-                chat_response.messages.append(message_response)
-                
-                # 保存助手消息
-                assistant_messages.append(text)
-                
-                agent_event = AgentEvent(
-                    id=uuid4().hex,
-                    type="message",
-                    agent=item.agent.name,
-                    content=text
-                )
-                chat_response.events.append(agent_event)
-                
-                response_message = WebSocketMessage(
-                    type=MessageType.AI_RESPONSE,
-                    content=chat_response.model_dump(),
-                    sender_id="system",
-                    receiver_id=None,
-                    room_id=room_id
-                )
-                await response_queue.put(response_message)
-                
-            elif isinstance(item, HandoffOutputItem):
-                # 处理切换代理项 - 获取源代理和目标代理
-                source_agent = item.source_agent
-                target_agent = item.target_agent
-                
-                # 更新当前代理为目标代理
-                chat_response.current_agent = target_agent.name
-                
-                # 记录切换事件
-                agent_event = AgentEvent(
-                    id=uuid4().hex,
-                    type="handoff",
-                    agent=source_agent.name,
-                    content=f"{source_agent.name} -> {target_agent.name}",
-                    metadata={"source_agent": source_agent.name, "target_agent": target_agent.name}
-                )
-                chat_response.events.append(agent_event)
-                
-                # 如果有 on_handoff 回调，显示为工具调用
-                from_agent = source_agent
-                to_agent = target_agent
-                
-                # 在源代理上找到匹配目标代理的 Handoff 对象
-                ho = next(
-                    (h for h in getattr(from_agent, "handoffs", [])
-                     if isinstance(h, Handoff) and getattr(h, "agent_name", None) == to_agent.name),
-                    None,
-                )
-                
-                if ho:
-                    fn = ho.on_invoke_handoff
-                    fv = fn.__code__.co_freevars
-                    cl = fn.__closure__ or []
-                    if "on_handoff" in fv:
-                        idx = fv.index("on_handoff")
-                        if idx < len(cl) and cl[idx].cell_contents:
-                            cb = cl[idx].cell_contents
-                            cb_name = getattr(cb, "__name__", repr(cb))
-                            
-                            # 添加 on_handoff 回调作为工具调用事件
-                            callback_event = AgentEvent(
-                                id=uuid4().hex,
-                                type="tool_call",
-                                agent=to_agent.name,
-                                content=cb_name,
-                            )
-                            chat_response.events.append(callback_event)
-                
-                response_message = WebSocketMessage(
-                    type=MessageType.AI_RESPONSE,
-                    content=chat_response.model_dump(),
-                    sender_id="system",
-                    receiver_id=None,
-                    room_id=room_id
-                )
-                await response_queue.put(response_message)
-                
-            elif isinstance(item, ToolCallItem):
-                # 处理工具调用项
-                tool_name = getattr(item.raw_item, "name", None)
-                raw_args = getattr(item.raw_item, "arguments", None)
-                tool_args: Any = raw_args
-                if isinstance(raw_args, str):
-                    try:
-                        import json
-                        tool_args = json.loads(raw_args)
-                    except Exception:
-                        pass
-                
-                tool_call_event = AgentEvent(
-                    id=uuid4().hex,
-                    type="tool_call",
-                    agent=item.agent.name,
-                    content=tool_name or "",
-                    metadata={"tool_args": tool_args}
-                )
-                chat_response.events.append(tool_call_event)
-                
-                # 特殊处理display_seat_map
-                if tool_name == "display_seat_map":
-                    seat_map_message = MessageResponse(
-                        content="DISPLAY_SEAT_MAP",
-                        agent=item.agent.name,
-                    )
-                    chat_response.messages.append(seat_map_message)
-                
-                response_message = WebSocketMessage(
-                    type=MessageType.AI_RESPONSE,
-                    content=chat_response.model_dump(),
-                    sender_id="system",
-                    receiver_id=None,
-                    room_id=room_id
-                )
-                await response_queue.put(response_message)
-                
-            elif isinstance(item, ToolCallOutputItem):
-                # 处理工具调用输出项
-                medical_metadata = medical_response_metadata(item.output)
-                if medical_metadata:
-                    chat_response.knowledge_status = medical_metadata["knowledge_status"]
-                    chat_response.citations = medical_metadata["citations"]
-                    chat_response.medical_urgency = medical_metadata["medical_urgency"]
-                    chat_response.medical_scope = medical_metadata["medical_scope"]
-                tool_output_event = AgentEvent(
-                    id=uuid4().hex,
-                    type="tool_output",
-                    agent=item.agent.name,
-                    content=str(item.output),
-                    metadata={"tool_result": item.output}
-                )
-                chat_response.events.append(tool_output_event)
-                
-                response_message = WebSocketMessage(
-                    type=MessageType.AI_RESPONSE,
-                    content=chat_response.model_dump(),
-                    sender_id="system",
-                    receiver_id=None,
-                    room_id=room_id
-                )
-                await response_queue.put(response_message)
-                
-    except Exception as e:
-        logger.error(f"处理流式事件错误: {type(e).__name__}")
-
-
-async def handle_stream_chat(user_id: str, message: str, connection_id: str, authenticated_user: Optional[Dict[str, Any]] = None, conversation_id: Optional[str] = None, mode: Optional[str] = None) -> None:
-    """处理流式聊天消息"""
-    try:
-        # 确保服务已初始化
-        await ensure_services_initialized()
-        
-        # 获取用户特定的会话管理器（使用缓存）
-        try:
-            session_manager = get_session_manager_for_user(int(user_id))
-            logger.debug(f"✅ 用户 {user_id} 会话管理器已获取（缓存优化）")
-        except Exception as e:
-            logger.error(f"获取会话管理器失败: {type(e).__name__}")
-            
-            # 创建错误的ChatResponse
-            error_chat_response = ChatResponse(
-                conversation_id=f"user_{user_id}_conversation",
-                current_agent="System",
-                messages=[],
-                raw_response="",
-                events=[],
-                context={},
-                agents=[],
-                guardrails=[],
-                is_error=True,
-                error_message=_friendly_ai_error(e),
-                is_finished=True
-            )
-            
-            error_message = WebSocketMessage(
-                type=MessageType.AI_RESPONSE,
-                content={
-                    "type": "completion",
-                    "final_response": error_chat_response.model_dump(),
-                    "message": "获取会话管理器失败"
-                },
-                sender_id="system",
-                receiver_id=None,
-                room_id=f"user_{str(user_id)}_room"
-            )
-            await connection_manager.send_to_connection(connection_id, error_message)
-            return
-        
-        # 检查性能管理器是否已初始化（这个检查现在由ensure_services_initialized处理）
-        
-        # 获取用户上下文（使用缓存）
-        try:
-            # Performance manager caches a user context. Give each run its own
-            # snapshot so another conversation cannot change its provenance.
-            ctx = initialize_context(int(user_id)).model_copy(deep=True)
-            logger.debug(f"✅ 用户 {user_id} 上下文已获取（缓存优化）")
-        except Exception as e:
-            logger.error(f"获取用户上下文失败: {type(e).__name__}")
-            
-            # 创建错误的ChatResponse
-            error_chat_response = ChatResponse(
-                conversation_id=f"user_{user_id}_conversation",
-                current_agent="System",
-                messages=[],
-                raw_response="",
-                events=[],
-                context={},
-                agents=[],
-                guardrails=[],
-                is_error=True,
-                error_message=_friendly_ai_error(e),
-                is_finished=True
-            )
-            
-            error_message = WebSocketMessage(
-                type=MessageType.AI_RESPONSE,
-                content={
-                    "type": "completion",
-                    "final_response": error_chat_response.model_dump(),
-                    "message": "获取用户上下文失败"
-                },
-                sender_id="system",
-                receiver_id=None,
-                room_id=f"user_{str(user_id)}_room"
-            )
-            await connection_manager.send_to_connection(connection_id, error_message)
-            return
-
-        try:
-            triage_agent = _get_agent_by_name("Triage Agent")
-            logger.debug(f"✅ 用户 {user_id} Triage Agent已获取（单例复用）")
-        except Exception as e:
-            logger.error(f"获取Triage Agent失败: {type(e).__name__}")
-            
-            # 创建错误的ChatResponse
-            error_chat_response = ChatResponse(
-                conversation_id=f"user_{user_id}_conversation",
-                current_agent="System",
-                messages=[],
-                raw_response="",
-                events=[],
-                context={},
-                agents=[],
-                guardrails=[],
-                is_error=True,
-                error_message=_friendly_ai_error(e),
-                is_finished=True
-            )
-            
-            error_message = WebSocketMessage(
-                type=MessageType.AI_RESPONSE,
-                content={
-                    "type": "completion",
-                    "final_response": error_chat_response.model_dump(),
-                    "message": "获取AI代理失败"
-                },
-                sender_id="system",
-                receiver_id=None,
-                room_id=f"user_{str(user_id)}_room"
-            )
-            await connection_manager.send_to_connection(connection_id, error_message)
-            return
-        
-        # 创建或获取会话 - 如果没有传入会话ID，则创建一个新的会话
-        if not conversation_id:
-            conversation_id = uuid4().hex
-            logger.info(f"未提供会话ID，为用户 {user_id} 创建新会话: {conversation_id}")
-        
-        ctx.conversation_id = conversation_id
-        try:
-            agent_session = await session_manager.get_session(conversation_id)
-            if agent_session is None:
-                logger.error(f"无法创建或获取会话: {conversation_id}")
-                
-                # 创建错误的ChatResponse
-                error_chat_response = ChatResponse(
-                    conversation_id=conversation_id,
-                    current_agent="System",
-                    messages=[],
-                    raw_response="",
-                    events=[],
-                    context={},
-                    agents=[],
-                    guardrails=[],
-                    is_error=True,
-                    error_message=f"无法创建会话: {conversation_id}",
-                    is_finished=True
-                )
-                
-                error_message = WebSocketMessage(
-                    type=MessageType.AI_RESPONSE,
-                    content={
-                        "type": "completion",
-                        "final_response": error_chat_response.model_dump(),
-                        "message": "无法创建会话"
-                    },
-                    sender_id="system",
-                    receiver_id=None,
-                    room_id=f"user_{str(user_id)}_room"
-                )
-                await connection_manager.send_to_connection(connection_id, error_message)
-                return
-        except Exception as e:
-            logger.error(f"创建或获取会话时发生错误: {type(e).__name__}")
-            
-            # 创建错误的ChatResponse
-            error_chat_response = ChatResponse(
-                conversation_id=conversation_id,
-                current_agent="System",
-                messages=[],
-                raw_response="",
-                events=[],
-                context={},
-                agents=[],
-                guardrails=[],
-                is_error=True,
-                error_message=_friendly_ai_error(e),
-                is_finished=True
-            )
-            
-            error_message = WebSocketMessage(
-                type=MessageType.AI_RESPONSE,
-                content={
-                    "type": "completion",
-                    "final_response": error_chat_response.model_dump(),
-                    "message": "创建会话失败"
-                },
-                sender_id="system",
-                receiver_id=None,
-                room_id=f"user_{str(user_id)}_room"
-            )
-            await connection_manager.send_to_connection(connection_id, error_message)
-            return
-        
-        # 设置会话上下文
-        agent_session.set_context(ctx)
-        agent_session.set_current_agent(triage_agent.name if triage_agent else "Medical Knowledge Agent")
-        
-        # 保存用户消息到会话
-        if not await agent_session.save_message(message, "user"):
-            raise RuntimeError("无法保存用户消息，未开始模型或健康记录操作")
-        from service.services.health_time import china_local_datetime
-        ctx.health_message_id = agent_session.last_saved_user_message_id
-        ctx.health_reference_at = china_local_datetime()
-        
-        # 获取完整的会话历史（包含新添加的用户消息）
-        session_state = agent_session.get_state()
-        input_items = session_state.get("input_items", [])
-
-        logger.info(f"🔄 用户 {user_id} 会话历史消息数量: {len(input_items)}")
-        # 启动非阻塞流式处理
-        logger.info(f"🔄 用户 {user_id} 开始非阻塞流式处理")
-        try:
-            # 创建流式处理任务
-            stream_task = create_task(
-                _process_stream_with_concurrent_handling(
-                    triage_agent, input_items, ctx, connection_id, user_id, 
-                    conversation_id, agent_session, session_manager
-                )
-            )
-            logger.info(f"✅ 用户 {user_id} 流式处理任务已启动")
-            
-            # 等待流式处理完成
-            await stream_task
-            
-        except Exception as e:
-            logger.error(f"启动流式处理失败: {type(e).__name__}")
-            
-            # 创建错误的ChatResponse
-            error_chat_response = ChatResponse(
-                conversation_id=conversation_id,
-                current_agent="System",
-                messages=[],
-                raw_response="",
-                events=[],
-                context={},
-                agents=_build_agents_list(),
-                guardrails=[],
-                is_error=True,
-                error_message=_friendly_ai_error(e),
-                is_finished=True
-            )
-            
-            error_message = WebSocketMessage(
-                type=MessageType.AI_RESPONSE,
-                content={
-                    "type": "completion",
-                    "final_response": error_chat_response.model_dump(),
-                    "message": "启动AI处理失败"
-                },
-                sender_id="system",
-                receiver_id=None,
-                room_id=f"user_{str(user_id)}_room"
-            )
-            await connection_manager.send_to_connection(connection_id, error_message)
-            return
-        
-        # 流式处理已移至 _process_stream_with_concurrent_handling 函数
-        logger.info(f"✅ 用户 {user_id} 流式处理任务完成")
-        
-    except Exception as e:
-        logger.error(f"流式聊天处理错误: {type(e).__name__}")
-        
-        # 创建错误的ChatResponse
-        error_chat_response = ChatResponse(
-            conversation_id=conversation_id or "",
-            current_agent="System",
-            messages=[],
-            raw_response="",
-            events=[],
-            context={},
-            agents=_build_agents_list(),
-            guardrails=[],
-            is_error=True,
-            error_message=_friendly_ai_error(e),
-            is_finished=True
-        )
-        
-        # 发送错误响应，使用AI_RESPONSE类型以便前端正确处理
-        error_message = WebSocketMessage(
-            type=MessageType.AI_RESPONSE,
-            content={
-                "type": "completion",
-                "final_response": error_chat_response.model_dump(),
-                "message": "流式处理失败"
-            },
-            sender_id="system",
-            receiver_id=None,
-            room_id=f"user_{str(user_id)}_room"
-        )
-        await connection_manager.send_to_connection(connection_id, error_message)
-
-# =========================
-# WebSocket消息处理器（更新版本）
-# =========================
-from core.web_socket_core import WebSocketMessageHandler
 
 class CustomMessageHandler(WebSocketMessageHandler):
     """自定义消息处理器，支持流式输出和并行处理"""
@@ -982,6 +341,9 @@ class CustomMessageHandler(WebSocketMessageHandler):
             return await self._error(connection_id, "会话标识无效")
         # No await between admission and registration. The per-owner slot also
         # serializes writes to the same session from multiple browser tabs.
+        previous = self._running.get(owner)
+        if previous is not None and previous[1].done():
+            self._running.pop(owner)
         if owner in self._running or len(self._running) >= self.capacity:
             self._stats["busy"] += 1
             return await self._error(connection_id, "已有任务运行中，请稍后重试。")
@@ -1010,7 +372,7 @@ class CustomMessageHandler(WebSocketMessageHandler):
         except Exception as exc:
             self._stats["errors"] += 1
             logger.warning("Chat failed (%s)", type(exc).__name__)
-            await self._error(connection_id, "消息处理失败，请稍后重试。")
+            await self._error(connection_id, _friendly_ai_error(exc))
 
     async def cancel_tasks(self, connection_id=None):
         tasks = [task for cid, task in list(self._running.values())

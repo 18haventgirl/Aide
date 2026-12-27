@@ -76,16 +76,17 @@ class PerformanceManager:
             return False
 
     async def aclose(self):
-        if self._initialization_task is not None and not self._initialization_task.done():
-            await asyncio.shield(self._initialization_task)
-        if self._assistant_manager is not None:
-            await self._assistant_manager.cleanup()
-        for manager in self._session_managers.values():
-            await manager.close()
-        self._session_managers.clear()
-        self.close()
-        self._initialization_task = None
-    
+        try:
+            if self._initialization_task is not None and not self._initialization_task.done():
+                await asyncio.shield(self._initialization_task)
+            if self._assistant_manager is not None:
+                await self._assistant_manager.cleanup()
+        finally:
+            # AgentSessionManager.close is synchronous. Never leave a DB handle
+            # or a shared initialization task alive after an MCP failure.
+            self.close()
+            self._initialization_task = None
+
     async def _initialize_assistant_manager(self):
         """初始化全局assistant manager单例"""
         if self._assistant_manager_initialized:
@@ -102,7 +103,7 @@ class PerformanceManager:
             # 创建assistant manager
             self._assistant_manager = PersonalAssistantManager(
                 db_client=db_client,
-                mcp_server_url=os.getenv("AIDE_MCP_SERVER_URL", "http://127.0.0.1:8002/mcp")
+                mcp_server_url=os.getenv("AIDE_MCP_SERVER_URL") or f"http://127.0.0.1:{int(os.getenv('AIDE_MCP_PORT', '8002'))}/mcp"
             )
             
             # 初始化assistant manager
@@ -114,7 +115,10 @@ class PerformanceManager:
             self._logger.info("✅ 全局Assistant Manager初始化完成")
             
         except Exception as e:
-            self._logger.error(f"❌ 初始化Assistant Manager失败: {e}")
+            if self._assistant_manager is not None:
+                await self._assistant_manager.cleanup()
+                self._assistant_manager = None
+            self._logger.error("Assistant manager initialization failed (%s)", type(e).__name__)
             raise
     
     def get_assistant_manager(self) -> PersonalAssistantManager:
@@ -265,6 +269,7 @@ class PerformanceManager:
             "Recipe Agent": assistant_manager.get_recipe_agent,
             "Personal Assistant Agent": assistant_manager.get_personal_agent,
             "Medical Knowledge Agent": assistant_manager.get_medical_agent,
+            "Medical Health Agent": assistant_manager.get_medical_agent,
             "Conversation Title Agent": assistant_manager.get_conversation_title_agent,
         }
         

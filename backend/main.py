@@ -4,8 +4,7 @@ import asyncio
 import logging
 import mimetypes
 import os
-import sys
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -14,7 +13,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from core.runtime import ROOT, agents_enabled, enabled, validate_config
+from core.runtime import ROOT, agents_enabled, validate_config
 from core.auth_core.middleware import production, trusted_origin
 from api import (admin_router, auth_router, conversation_router, health_record_router,
                  medical_document_router, note_router, system_router, todo_router)
@@ -22,30 +21,6 @@ from api.evidence_api import evidence_router
 from service.service_manager import service_manager
 
 logger = logging.getLogger("aide")
-mcp_server_process = None
-
-
-async def start_mcp_server():
-    global mcp_server_process
-    if enabled("AIDE_EXTERNAL_MCP"):
-        return True
-    mcp_server_process = await asyncio.create_subprocess_exec(
-        sys.executable, str(ROOT / "mcp-serve" / "mcp_server.py"), cwd=ROOT,
-    )
-    return True
-
-
-async def stop_mcp_server():
-    global mcp_server_process
-    process, mcp_server_process = mcp_server_process, None
-    if process and process.returncode is None:
-        with suppress(ProcessLookupError):
-            process.terminate()
-        try:
-            await asyncio.wait_for(process.wait(), timeout=10)
-        except TimeoutError:
-            process.kill()
-            await process.wait()
 
 
 async def periodic_cleanup():
@@ -66,23 +41,25 @@ async def lifespan(app: FastAPI):
     try:
         if agents_enabled():
             from core.web_socket_core import connection_manager
-            await start_mcp_server()
             connection_manager.heartbeat_task = asyncio.create_task(connection_manager._heartbeat_loop())
         yield
     finally:
         cleanup.cancel()
         await asyncio.gather(cleanup, return_exceptions=True)
-        if agents_enabled():
-            from core.performance_manager import performance_manager
-            from api.websocket_api import custom_message_handler
-            if connection_manager.heartbeat_task:
-                connection_manager.heartbeat_task.cancel()
-                await asyncio.gather(connection_manager.heartbeat_task, return_exceptions=True)
-                connection_manager.heartbeat_task = None
-            await custom_message_handler.cancel_tasks()
-            await performance_manager.aclose()
-            await stop_mcp_server()
-        service_manager.close()
+        try:
+            if agents_enabled():
+                from core.performance_manager import performance_manager
+                from api.websocket_api import custom_message_handler
+                if connection_manager.heartbeat_task:
+                    connection_manager.heartbeat_task.cancel()
+                    await asyncio.gather(connection_manager.heartbeat_task, return_exceptions=True)
+                    connection_manager.heartbeat_task = None
+                try:
+                    await custom_message_handler.cancel_tasks()
+                finally:
+                    await performance_manager.aclose()
+        finally:
+            service_manager.close()
 
 
 app = FastAPI(title="Aide", version="2.0.0", lifespan=lifespan,

@@ -212,7 +212,9 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
         }]);
         setStreamingResponse(''); setIsLoading(false); return;
       }
-      if (content.raw_response) setStreamingResponse(content.raw_response);
+      const delta = content.delta;
+      if (content.type === 'text_delta' && delta) setStreamingResponse(prev => prev + delta);
+      else if (content.raw_response) setStreamingResponse(content.raw_response);
       if (content.conversation_id && !conversationIdRef.current) {
         conversationIdRef.current = content.conversation_id;
         setConversationId(content.conversation_id);

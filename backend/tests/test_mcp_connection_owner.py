@@ -1,6 +1,6 @@
 import asyncio
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 from agent.mcp_connection import MCPConnectionOwner
 from core.performance_manager import PerformanceManager
 
@@ -31,6 +31,20 @@ class ConnectionOwnerTests(unittest.IsolatedAsyncioTestCase):
         await owner.close()
         self.assertEqual([(kind, index) for kind, index, _ in events], [("connect", 0), ("cleanup", 0), ("connect", 1), ("cleanup", 1)])
         self.assertEqual(len({task for _, _, task in events}), 1)
+
+    async def test_shutdown_closes_sync_sessions_once_even_if_transport_fails(self):
+        manager = PerformanceManager()
+        session = Mock()
+        manager._session_managers[42] = session
+        cleanup = AsyncMock(side_effect=RuntimeError("MCP unavailable"))
+        manager._assistant_manager = Mock(cleanup=cleanup)
+        with self.assertRaisesRegex(RuntimeError, "MCP unavailable"):
+            await manager.aclose()
+        await manager.aclose()
+        cleanup.assert_awaited_once()
+        session.close.assert_called_once_with()
+        self.assertFalse(manager._session_managers)
+        self.assertIsNone(manager._initialization_task)
 
     async def test_browser_waiter_cancel_does_not_cancel_initialization(self):
         manager = PerformanceManager()
