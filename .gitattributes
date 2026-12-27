@@ -6,3 +6,4 @@ medical-rag-data/**/*_manifest.json text eol=lf
 *.lock text eol=lf
 # Intentionally tracked, public offline demo. Rebuild from ui/src/standalone.tsx.
 demo/Aide-demo.html text eol=lf -diff linguist-generated=true
+demo/Aide-demo.zip binary linguist-generated=true

@@ -82,24 +82,44 @@ def files() -> dict[str, bytes]:
     return result
 
 
-def package() -> Path:
-    resources = files()
-    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=OUTPUT.parent, prefix=".package-") as tmp:
-        archive = Path(tmp) / OUTPUT.name
+def write_archive(destination: Path, resources: dict[str, bytes]) -> Path:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".package-") as tmp:
+        archive = Path(tmp) / destination.name
         with zipfile.ZipFile(archive, "w") as z:
             for key, value in sorted(resources.items()):
-                info = zipfile.ZipInfo(f"{NAME}/{key}", date_time=(1980, 1, 1, 0, 0, 0))
+                info = zipfile.ZipInfo(key, date_time=(1980, 1, 1, 0, 0, 0))
                 info.create_system = 3
                 info.external_attr = 0o100644 << 16
                 z.writestr(info, value, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
         with zipfile.ZipFile(archive) as z:
             if z.testzip() is not None:
                 raise ValueError("Release CRC mismatch")
-        os.replace(archive, OUTPUT)
-    print(f"Created {OUTPUT.name} ({len(resources)} files, {OUTPUT.stat().st_size:,} bytes)")
-    print(f"SHA-256 {sha(OUTPUT.read_bytes())}")
-    return OUTPUT
+        os.replace(archive, destination)
+    print(f"Created {destination.name} ({len(resources)} files, {destination.stat().st_size:,} bytes)")
+    print(f"SHA-256 {sha(destination.read_bytes())}")
+    return destination
+
+
+def package() -> Path:
+    return write_archive(OUTPUT, {f"{NAME}/{key}": value for key, value in files().items()})
+
+
+def demo_snapshot(*, update: bool) -> None:
+    """GitHub serves raw HTML as text/plain. Keep a one-file download next to it."""
+    page = ROOT / "demo" / "Aide-demo.html"
+    download = page.with_suffix(".zip")
+    built = (ROOT / "output" / page.name).read_bytes()
+    if update:
+        page.parent.mkdir(exist_ok=True)
+        page.write_bytes(built)
+        write_archive(download, {page.name: built})
+    if page.read_bytes() != built:
+        raise ValueError("Stale demo HTML. Rebuild the demo and run scripts/package_release.py --update-demo")
+    with zipfile.ZipFile(download) as archive:
+        if archive.namelist() != [page.name] or archive.read(page.name) != built:
+            raise ValueError("Unexpected demo archive. Run scripts/package_release.py --update-demo")
+    print(f"PASS  The public HTML and ZIP match the offline build ({sha(built)}).")
 
 
 def verify(archive: Path):
@@ -124,8 +144,14 @@ def verify(archive: Path):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--verify", action="store_true", help="Install and test the new bundle in a temporary folder")
-    if parser.parse_args().verify:
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--verify", action="store_true", help="Install and test the new bundle in a temporary folder")
+    mode.add_argument("--update-demo", action="store_true", help="Refresh the tracked offline downloads from output/")
+    mode.add_argument("--check-demo", action="store_true", help="Require the public ZIP and HTML to match the source build")
+    args = parser.parse_args()
+    if args.update_demo or args.check_demo:
+        demo_snapshot(update=args.update_demo)
+    elif args.verify:
         verify(package())
     else:
         package()

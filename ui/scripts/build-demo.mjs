@@ -11,7 +11,6 @@ import tailwindcss from 'tailwindcss';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const output = resolve(root, '../output/Aide-demo.html');
-const published = resolve(root, '../demo/Aide-demo.html');
 const load = async name => (await readFile(join(root, name), 'utf8')).replace(/\r\n?/g, '\n');
 const logo = 'data:image/svg+xml;base64,' + Buffer.from(await load('public/ai-assistant.svg')).toString('base64');
 const config = {
@@ -63,14 +62,5 @@ const html = `<!doctype html>
 `;
 await mkdir(dirname(output), { recursive: true });
 await writeFile(output, html, 'utf8');
-if (process.argv.includes('--update-snapshot')) {
-  await mkdir(dirname(published), { recursive: true });
-  await writeFile(published, html, 'utf8');
-}
-if (process.argv.includes('--check-snapshot')) {
-  const snapshot = await readFile(published, 'utf8');
-  if (snapshot !== html) throw new Error('Stale demo snapshot. Run npm run update:demo and commit demo/Aide-demo.html.');
-  console.log('The downloadable demo matches this source build.');
-}
 console.log('Created ' + output + ' (' + Math.ceil(Buffer.byteLength(html) / 1024) + ' KiB)');
 console.log('SHA-256 ' + createHash('sha256').update(html).digest('hex'));

@@ -22,7 +22,6 @@
     "eval:studio": "node eval/evaluate.mjs && node eval/calendar.mjs",
     "test:e2e": "node e2e/studio.mjs",
     "build:demo": "node scripts/build-demo.mjs",
-    "update:demo": "node scripts/build-demo.mjs --update-snapshot",
     "test:demo": "node e2e/standalone.mjs"
   },
   "dependencies": {

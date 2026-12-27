@@ -179,9 +179,7 @@ $RECYCLE.BIN/
 .venv-core/
 .venv-ci/
 .playwright-cli/
-output/playwright/
-output/Aide-demo.html
-/output/Aide-*/
+/output/
 /data/
 *.sqlite-*
 *.db-*
@@ -215,6 +213,7 @@ token.json
 
 # 压缩文件 (Archive files)
 *.zip
+!/demo/Aide-demo.zip
 *.tar.gz
 *.rar
 *.7z
