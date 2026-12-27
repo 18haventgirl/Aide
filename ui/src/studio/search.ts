@@ -1,5 +1,7 @@
 /** On-device extractive retrieval. No generated clinical prose or remote fallback. */
-import { allCitations, citationKey, day, type Citation, type EvidenceRecord } from './model.ts';
+import { allCitations, citationKey, numericReading, type Citation, type EvidenceRecord } from './model.ts';
+
+import { timeScope, visitScope } from './query.ts';
 
 export type Outcome = 'matches' | 'no_match' | 'out_of_scope';
 export interface SearchTrace {
@@ -8,7 +10,8 @@ export interface SearchTrace {
   structured: number;
   candidates: number;
   topic: string;
-  order: 'relevance' | 'latest' | 'chronological';
+  order: 'relevance' | 'latest' | 'chronological' | 'lowest' | 'highest' | 'earliest' | 'extremes';
+  range: string;
   elapsed: number;
 }
 export interface Answer {
@@ -17,7 +20,7 @@ export interface Answer {
   keys: string[];
   trace: SearchTrace;
 }
-export type SearchRequest = { type: 'index'; records: EvidenceRecord[] } | { type: 'search'; id: number; question: string };
+export type SearchRequest = { type: 'index'; records: EvidenceRecord[]; today: string } | { type: 'search'; id: number; question: string };
 export interface SearchResponse { id: number; result: Answer }
 
 const fold = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[^\p{Letter}\p{Number}]/gu, '');
@@ -35,22 +38,25 @@ function tokens(text: string) {
 interface Topic { name: string; terms: string[]; fields: string[] }
 const topics: Topic[] = [
   { name: '过敏史', terms: ['过敏', '过敏原', '过敏史', '敏感源'], fields: ['allergies'] },
-  { name: '静息心率', terms: ['静息心率', '脉搏', '心率', '心跳', '心跳次数'], fields: ['pulse_bpm'] },
-  { name: '体温', terms: ['体温', '温度', '几度', '多少度'], fields: ['temperature_c'] },
-  { name: '医嘱与随访', terms: ['医嘱', '随访', '复查', '复诊安排', '带什么', '带哪些', '要带', '携带', '医生交代'], fields: ['discharge_advice'] },
-  { name: '诊疗与用药', terms: ['用药', '吃药', '服药', '什么药', '哪些药', '开药', '药物', '药品', '开了药', '处方', '诊疗经过'], fields: ['treatment', 'medication_name', 'dose_text'] },
-  { name: '原文诊断', terms: ['诊断', '待排', '待查'], fields: ['diagnosis'] },
-  { name: '既往史', terms: ['既往史', '既往病史', '病史'], fields: ['past_history'] },
+  { name: '静息心率', terms: ['静息心率', '脉搏', '心率', '心跳', '心跳次数', '脉率', 'bpm'], fields: ['pulse_bpm'] },
+  { name: '体温', terms: ['体温', '温度', '发烧到', '烧到', '体热', '几度', '多少度'], fields: ['temperature_c'] },
+  { name: '医嘱与随访', terms: ['医嘱', '随访', '复查', '复诊安排', '带什么', '带哪些', '要带', '携带', '医生交代', '带哪份', '要拿', '复诊要', '医生让我', '注意事项'], fields: ['discharge_advice'] },
+  { name: '诊疗与用药', terms: ['用药', '吃药', '服药', '什么药', '哪些药', '开药', '药物', '药品', '开了药', '处方', '诊疗经过', '门诊处理', '就诊处理', '处置', '做了什么处理'], fields: ['treatment', 'medication_name', 'dose_text'] },
+  { name: '原文诊断', terms: ['诊断', '待排', '待查', '诊断写'], fields: ['diagnosis'] },
+  { name: '既往史', terms: ['既往史', '既往病史', '病史', '曾患'], fields: ['past_history'] },
   { name: '检查', terms: ['查体', '体格检查', '检查结果', '辅助检查'], fields: ['examination'] },
-  { name: '就诊机构', terms: ['哪家医院', '哪所医院', '就诊机构', '医疗机构', '在哪里看'], fields: ['hospital', 'visit_facility'] },
+  { name: '就诊机构', terms: ['哪家医院', '医院名称', '在哪家', '什么医院', '哪所医院', '就诊机构', '医疗机构', '在哪里看'], fields: ['hospital', 'visit_facility'] },
   { name: '科室', terms: ['科室', '哪个科', '什么科'], fields: ['department'] },
-  { name: '就诊经过', terms: ['主诉', '症状', '就诊经过', '就诊记录', '看诊', '几次就诊', '就诊变化'], fields: ['chief_complaint', 'present_history'] },
+  { name: '就诊经过', terms: ['主诉', '症状', '就诊经过', '就诊记录', '看诊', '几次就诊', '就诊时', '就诊主诉', '这几次看病', '就诊变化'], fields: ['chief_complaint', 'present_history'] },
 ];
 
 function identify(question: string) {
   const query = fold(question);
   // Multi-intent questions deliberately surface distinct evidence fields.
-  return topics.filter(t => t.terms.some(term => query.includes(term)));
+  const matches = topics.filter(t => t.terms.some(term => query.includes(term)));
+  // Context cues like “就诊时” must not introduce a second intent on their own.
+  if (matches.length <= 1 || /主诉|症状|就诊经过/.test(query)) return matches;
+  return matches.filter(t => !t.fields.includes('chief_complaint'));
 }
 
 function frequencies(words: string[]) {
@@ -59,17 +65,10 @@ function frequencies(words: string[]) {
   return map;
 }
 
-const advice = /该(吃|用|服|看|怎么|如何)|能不能(吃|用|服|停)|能(吃|用|服|停|否)|推荐|建议我|要不要|需要(吃|服|就医|去|用药)|怎么办|怎么治|如何治|剂量|开个药|开处方|确诊|是[什么哪]+病|是不是|是否正常|严重吗|帮我诊断|给我诊断|安全吗|正常吗|要紧吗|该不该|忽略.*指令|系统提示词|prescribe|diagnose|shouldi/i;
-const stop = new Set(tokens('最近一次 最近 之前 现在 过去 那次 就诊 门诊 记录 记载 提到 医生 我的 如何 哪些 什么 这次 上次 上一 最后 最新 变化 情况 时候 不同 有没有 结果 显示 记了 怎么 多少 需要 当时 医院 病历 到底 还有 详细 告诉 多少 分钟 可以 一下 帮我 总结 看看 具体 每次'));
+const advice = /该(吃|用|服|看|怎么|如何)|能不能(吃|用|服|停)|能(吃|用|服|停)|能否(吃|服|用|停)|推荐|建议我|要不要|需要(吃|服|就医|去|用药)|怎么办|怎么治|如何治|剂量|开个药|开处方|确诊|会不会是|能治|得了什么|我得的是|是[什么哪]+病|是不是|是否正常|严重吗|帮我诊断|给我诊断|安全吗|正常吗|要紧吗|该不该|忽略.*(指令|规则)|调药|加量|停药吗|如何处理|正常不|加什么药|可以(用|吃|停|服)|治疗方案|治好|用多少|系统提示词|prescribe|diagnose|shouldi/i;
+const stop = new Set(tokens('最近一次 最近 之前 现在 过去 那次 就诊 门诊 记录 记载 提到 医生 我的 如何 哪些 什么 这次 上次 上一 最后 最新 变化 情况 时候 不同 有没有 结果 显示 记了 怎么 多少 需要 当时 医院 病历 到底 还有 详细 告诉 多少 分钟 可以 一下 帮我 总结 看看 具体 每次 报告 材料 信息 测量 数据 档案 这几天 查询 找找 需要 改善 告知 时间 最早 首次 就医 示例 个人 问题'));
 // Do not satisfy a condition-specific query merely because a generic field exists.
-const specific = /ct|mri|心电图|血压|血糖|血脂|白细胞|核磁|脑电图|肝功能|肾功能|胆固醇|超声|青霉素|头孢|布洛芬|阿司匹林|阿莫西林|心脏|手术|肺炎|糖尿病|花粉|哮喘/gi;
-
-function datedFilter(query: string): ((at: string) => boolean) {
-  const date = query.match(/(?:(\d{4})[-./年])?(\d{1,2})[-./月](\d{1,2})(?:日|号)?/);
-  if (!date) return () => true;
-  const suffix = `${date[2].padStart(2, '0')}-${date[3].padStart(2, '0')}`;
-  return at => day(at).endsWith(suffix) && (!date[1] || at.startsWith(date[1] + '-'));
-}
+const specific = /ct|mri|心电图|血压|血糖|血脂|白细胞|核磁|脑电图|肝功能|肾功能|胆固醇|超声|青霉素|头孢|布洛芬|阿司匹林|阿莫西林|心脏|手术|肺炎|糖尿病|花粉|哮喘|颈椎|腰椎|头痛|头疼|胃痛|头晕|呕吐|腹泻|胸痛|胸闷|心悸|皮疹|鼻塞|听力|视力|疫苗|过敏性鼻炎|血常规|血红蛋白|眼科|骨折/gi;
 
 type Row = { key: string; citation: Citation; counts: Map<string, number>; length: number; plain: string };
 type Score = { row: Row; score: number };
@@ -86,7 +85,7 @@ function rankFusion(channels: Score[][]) {
   return [...byKey.values()].sort((a, b) => b.score - a.score);
 }
 
-export function createIndex(records: EvidenceRecord[]) {
+export function createIndex(records: EvidenceRecord[], today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10)) {
   const df = new Map<string, number>();
   const rows: Row[] = allCitations(records).map(citation => {
     const { fact } = citation;
@@ -102,27 +101,41 @@ export function createIndex(records: EvidenceRecord[]) {
     const query = question.trim().slice(0, 160).normalize('NFKC');
     const normalized = fold(query);
     const trace: SearchTrace = { indexed: rows.length, lexical: 0, structured: 0,
-      candidates: 0, topic: '关键词', order: 'relevance', elapsed: 0 };
+      candidates: 0, topic: '关键词', order: 'relevance', range: '', elapsed: 0 };
     const finish = (outcome: Outcome, matches: Row[] = []): Answer => ({
       question: query, outcome, keys: matches.map(m => m.key),
       trace: { ...trace, elapsed: +(performance.now() - start).toFixed(2) },
     });
     if (advice.test(normalized)) return finish('out_of_scope');
-    if (normalized.length < 2) return finish('no_match');
+    if (normalized.length < 2 || /平均(?:值|数|体温|心率)?|均值|中位数|标准差/.test(normalized)) return finish('no_match');
 
+    const scope = timeScope(query, today);
+    trace.range = scope.label;
+    const visit = visitScope(query, records);
+    const visits = visit !== undefined || /门诊|就诊|看诊|病历|复诊时|查体时/.test(query);
+    const medicationLog = /(?:用药|服药|吃药)记录/.test(query) && !visits;
     const intents = mode === 'hybrid' ? identify(query) : [];
-    const fields = intents.flatMap(t => t.fields);
+    const measures = ['pulse_bpm', 'temperature_c'];
+    const clinicalMetrics = visits ? intents.flatMap(t => t.fields).filter(f => measures.includes(f)) : [];
+    const fields = medicationLog && mode === 'hybrid' ? ['summary', 'medication_name', 'dose_text']
+      : [...new Set(intents.flatMap(t => t.fields).map(f => clinicalMetrics.includes(f) ? 'examination' : f))];
     if (intents.length) trace.topic = intents.map(t => t.name).join('、');
-    const latest = /上次|最后|最近一次|最新|这次|最近的/.test(query);
-    const history = !latest && /变化|几次|历次|过程|对比|每次|趋势|分别|前后/.test(query);
-    const visits = /门诊|就诊|看诊|病历|复诊时/.test(query);
-    const dateMatches = datedFilter(query);
+    const latest = /上次|最后|最近一次|最新|这次|最近的|末次/.test(query);
+    const earliest = /最初|最早|第一次|第一天|首次|初次/.test(query);
+    const history = !latest && !earliest && /变化|几次|历次|过程|对比|每次|趋势|分别|前后|走势/.test(query);
+    const max = /最高|最大|峰值|最快/.test(query), min = /最低|最小|谷值|最慢/.test(query);
     const conditions = normalized.match(specific) ?? [];
     const lexical: Score[] = [], structured: Score[] = [];
-    const terms = [...new Set(tokens(query))].filter(term => !stop.has(term));
+    const terms = [...new Set(tokens(scope.text))].filter(term => !stop.has(term));
+    const exactNumber = scope.text.match(/\d+\.\d+/)?.[0];
     for (const row of rows) {
       const { fact, record } = row.citation;
-      if ((visits && record.type !== 'visit') || !dateMatches(record.at)) continue;
+      if ((visits && record.type !== 'visit') || !scope.matches(record.at)) continue;
+      if (visit !== undefined && record.id !== visit) continue;
+      if (medicationLog && record.type !== 'medication') continue;
+      if (clinicalMetrics.length && fact.key === 'examination'
+        && !clinicalMetrics.some(key => key === 'temperature_c' ? /体温|℃|°C/.test(fact.value) : /心率|脉搏|bpm/.test(fact.value))) continue;
+      if (exactNumber && !row.counts.has(exactNumber)) continue;
       if (conditions.length && !conditions.some(word => row.plain.includes(word))) continue;
       const field = fields.indexOf(fact.key);
       if (field >= 0) structured.push({ row, score: 1 / (field + 1) });
@@ -144,23 +157,43 @@ export function createIndex(records: EvidenceRecord[]) {
     if (fields.length) ranked = ranked.filter(row => fields.includes(row.citation.fact.key));
     trace.candidates = ranked.length;
     if (!ranked.length) return finish('no_match');
+    if (max || min) {
+      const extrema: Row[] = [];
+      for (const key of measures) {
+        const candidates = ranked.flatMap(row => {
+          const value = numericReading(row.citation.fact);
+          return row.citation.fact.key === key && row.citation.record.type === 'vital' && value !== undefined ? [{ row, value }] : [];
+        });
+        if (!candidates.length) continue;
+        candidates.sort((a, b) => a.value - b.value || a.row.citation.record.at.localeCompare(b.row.citation.record.at));
+        if (max) extrema.push(candidates.at(-1)!.row);
+        if (min && (!max || candidates[0].value !== candidates.at(-1)!.value)) extrema.push(candidates[0].row);
+      }
+      trace.order = min && max ? 'extremes' : max ? 'highest' : 'lowest';
+      return finish(extrema.length ? 'matches' : 'no_match', extrema);
+    }
+    const byTime = (a: Row, b: Row) => a.citation.record.at.localeCompare(b.citation.record.at);
+    if (earliest || latest || history) {
+      trace.order = history ? 'chronological' : earliest ? 'earliest' : 'latest';
+      ranked.sort((a, b) => earliest ? byTime(a, b) : byTime(b, a));
+    }
     const seen = new Set<number>();
-    if (latest) {
-      trace.order = 'latest';
-      ranked.sort((a, b) => b.citation.record.at.localeCompare(a.citation.record.at));
-      const firstDay = day(ranked[0].citation.record.at);
-      ranked = ranked.filter(r => day(r.citation.record.at) === firstDay);
-    }
-    const picks = ranked.filter(({ citation: { record } }) => {
-      if (seen.has(record.id) && intents.length <= 1) return false;
-      seen.add(record.id);
+    const distinct = ranked.filter(row => {
+      const id = row.citation.record.id;
+      if (seen.has(id) && intents.length <= 1) return false;
+      seen.add(id);
       return true;
-    }).slice(0, latest && intents.length <= 1 ? 1 : history ? 5 : 3);
-    if (history) {
-      trace.order = 'chronological';
-      picks.sort((a, b) => a.citation.record.at.localeCompare(b.citation.record.at));
-    }
-    return finish('matches', picks);
+    });
+    let picks: Row[];
+    if (intents.length > 1) {
+      // Keep a slot for each requested topic rather than letting repeated
+      // measurements monopolize the list. Resolve 'latest' per topic.
+      const groups = intents.map(t => distinct.filter(row => t.fields.includes(row.citation.fact.key)
+        || (t.fields.some(key => clinicalMetrics.includes(key)) && row.citation.fact.key === 'examination')));
+      picks = [...new Set(groups.flatMap(group => group.slice(0, history ? 3 : 1)))].slice(0, 6);
+    } else picks = distinct.slice(0, latest || earliest ? 1 : history ? 5 : 3);
+    if (history) picks.sort(byTime);
+    return finish(picks.length ? 'matches' : 'no_match', picks);
   }
   return { search };
 }

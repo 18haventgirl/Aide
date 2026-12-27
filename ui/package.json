@@ -17,7 +17,9 @@
     "test:frontend": "node --test tests/frontend-regression.test.mjs",
     "test:api": "node --test tests/frontend-api-smoke.test.mjs",
     "test:health": "node --test tests/health-records.test.mjs",
-    "check": "npm run lint && npm run typecheck && npm run test:frontend && npm run test:health"
+    "check": "npm run lint && npm run typecheck && npm run test:frontend && npm run test:health && npm run test:studio",
+    "test:studio": "node --test tests/studio.test.mjs",
+    "eval:studio": "node eval/evaluate.mjs"
   },
   "dependencies": {
     "@radix-ui/react-scroll-area": "^1.2.9",

@@ -26,7 +26,8 @@ export function origin(citation: Citation, demo: boolean) {
 }
 
 const escapeMarkdown = (s: string) => s.replace(/\p{Cc}+/gu, ' ').trim()
-  .replace(/[\\`*_{}[\]()<>#+.!|~&=-]/g, '\\$&');
+  .replace(/[\\`*_{}[\]()#+.!|~=-]/g, '\\$&')
+  .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
 export function toMarkdown(items: Citation[], questions: string[], demo: boolean) {
   const lines = ['# 复诊清单' + (demo ? '（虚构样例）' : ''), '',

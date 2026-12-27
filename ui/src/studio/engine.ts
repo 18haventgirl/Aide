@@ -5,7 +5,7 @@ export interface SearchEngine { search: (question: string) => void; close: () =>
 
 // One immutable snapshot per worker. Replacing the owner or snapshot retires
 // it. A reply queued before termination must not repaint the new workspace.
-export function openEngine(records: EvidenceRecord[], receive: (answer: Answer, threaded: boolean) => void,
+export function openEngine(records: EvidenceRecord[], today: string, receive: (answer: Answer, threaded: boolean) => void,
   create = () => new Worker(new URL('./search.worker.ts', import.meta.url), { type: 'module' })): SearchEngine {
   let worker: Worker | undefined;
   let fallback: ReturnType<typeof createIndex> | undefined;
@@ -17,7 +17,7 @@ export function openEngine(records: EvidenceRecord[], receive: (answer: Answer, 
     if (closed) return;
     worker?.terminate();
     worker = undefined;
-    fallback ??= createIndex(records);
+    fallback ??= createIndex(records, today);
     if (pending !== undefined) {
       const result = fallback.search(pending);
       pending = undefined;
@@ -34,7 +34,7 @@ export function openEngine(records: EvidenceRecord[], receive: (answer: Answer, 
     };
     worker.onerror = event => { event.preventDefault(); local(); };
     worker.onmessageerror = local;
-    worker.postMessage({ type: 'index', records } satisfies SearchRequest);
+    worker.postMessage({ type: 'index', records, today } satisfies SearchRequest);
   } catch { local(); }
 
   return {

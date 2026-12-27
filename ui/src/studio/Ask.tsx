@@ -3,6 +3,7 @@ import { ArrowRight, ArrowUp, ChevronDown, FileSearch, LockKeyhole, ScanSearch, 
 import { citationKey, displayFact, provenance, shortDate, type Citation, type EvidenceRecord } from './model';
 import { openEngine, type SearchEngine } from './engine';
 import type { Answer } from './search';
+import { chinaToday } from '../lib/health-records';
 import { Wave } from './Wave';
 
 const examples = [
@@ -29,14 +30,14 @@ export function Ask({ records, demo, citations, inspect }: {
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const search = openEngine(records, (answer, threaded) => {
+    const search = openEngine(records, demo ? records[0].at.slice(0, 10) : chinaToday(), (answer, threaded) => {
       setReply({ answer, threaded, records });
       setBusy(false);
     });
     engine.current = search;
     if (question.current) search.search(question.current);
     return () => { search.close(); engine.current = null; };
-  }, [records]);
+  }, [records, demo]);
 
   function ask(value: string) {
     const normalized = value.trim();
@@ -51,7 +52,7 @@ export function Ask({ records, demo, citations, inspect }: {
   const answer = !busy && records === reply?.records ? reply.answer : undefined;
   const matches = answer?.keys.flatMap(key => citations.get(key) ?? []) ?? [];
   const trace = answer?.trace;
-  const orders = { chronological: '时间顺序', latest: '最近记录', relevance: '相关程度', highest: '数值最高', lowest: '数值最低' };
+  const orders = { chronological: '时间顺序', latest: '最近记录', relevance: '相关程度', highest: '数值最高', lowest: '数值最低', extremes: '数值极值', earliest: '最早记录' };
 
   return <section className="a-card a-ask" aria-label="问问档案" id="ask-records">
     <div className="a-ask-hero">
@@ -76,6 +77,7 @@ export function Ask({ records, demo, citations, inspect }: {
           <div className="a-question">
             <small>{sample ? '示例提问' : '你的问题'}</small>
             <h3>{answer.question}</h3>
+            {answer.trace.range && <small>检索日期 · {answer.trace.range}</small>}
           </div>
           {matches.length ? <>
             <div className="a-answer-count"><span>找到 {matches.length} 条相关记录</span><span>{orders[answer.trace.order]}</span></div>

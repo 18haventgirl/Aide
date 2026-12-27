@@ -38,6 +38,13 @@ export function citationKey({ record, fact }: Citation): string {
   return `${record.id}:${record.revision}:${fact.key}`;
 }
 
+export function numericReading(fact: Fact) {
+  const pattern = fact.key === 'temperature_c' ? /^(\d{1,2}(?:\.\d+)?)\s*(?:℃|°C|度)?$/i
+    : fact.key === 'pulse_bpm' ? /^(\d{1,3})\s*(?:次\/分|bpm)?$/i : null;
+  const number = pattern?.exec(fact.value.trim());
+  return number ? Number(number[1]) : undefined;
+}
+
 export function displayFact(fact: Fact): string {
   const unit = units[fact.key];
   return unit && /^\d+(?:\.\d+)?$/.test(fact.value) ? `${fact.value} ${unit}` : fact.value;
