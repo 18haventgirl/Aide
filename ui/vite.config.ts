@@ -1,13 +1,19 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
-import { cpSync, mkdirSync } from 'node:fs'
+import { copyFileSync, readdirSync, mkdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 // Keep PDF rendering assets on this origin in development and production.
 for (const directory of ['cmaps', 'standard_fonts', 'wasm']) {
   const destination = fileURLToPath(new URL(`./public/pdfjs/${directory}`, import.meta.url))
   mkdirSync(destination, { recursive: true })
-  cpSync(fileURLToPath(new URL(`./node_modules/pdfjs-dist/${directory}`, import.meta.url)), destination, { recursive: true })
+  // These three directories contain flat PDF.js resources. Copy regular
+  // files explicitly, avoiding native recursive cp on Unicode Windows paths.
+  const source = fileURLToPath(new URL('./node_modules/pdfjs-dist/' + directory, import.meta.url))
+  for (const entry of readdirSync(source, { withFileTypes: true })) {
+    if (entry.isFile()) copyFileSync(join(source, entry.name), join(destination, entry.name))
+  }
 }
 
 const apiTarget = new URL(process.env.AIDE_API_BASE_URL || 'http://127.0.0.1:8000')
