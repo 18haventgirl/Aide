@@ -88,31 +88,26 @@ export const getCurrentUser = createAsyncThunk<User, void, { rejectValue: { mess
         const userInfo = response.user_info || response.data;
 
         if (userInfo) {
-          console.log('✅ getCurrentUser: 获取用户信息成功:', userInfo);
           return userInfo;
         } else {
-          console.warn('⚠️ getCurrentUser: API成功但无用户数据:', response);
           return rejectWithValue({ message: response.message || '获取用户信息失败', isAuthError: false });
         }
       } else {
         return rejectWithValue({ message: response.message || '获取用户信息失败', isAuthError: false });
       }
     } catch (error) {
-      console.error('❌ getCurrentUser: 获取失败:', error);
 
       // 检查是否是认证相关错误（401或特定业务错误码）
       const isAuthError = isAuthenticationError(error);
 
       if (isAuthError) {
         // 认证错误，静默处理
-        console.log('🔇 getCurrentUser: 认证错误，静默处理');
         return rejectWithValue({
           message: toApiError(error, '认证失败').message,
           isAuthError: true
         });
       } else {
         // 其他错误（网络错误等）
-        console.log('⚠️ getCurrentUser: 非认证错误');
         return rejectWithValue({
           message: toApiError(error, '获取用户信息失败').message,
           isAuthError: false
@@ -144,10 +139,8 @@ export const validateToken = createAsyncThunk<User, void, { rejectValue: { messa
         const userInfo = response.user_info || response.data;
 
         if (userInfo) {
-          console.log('✅ validateToken: token验证成功，用户信息:', userInfo);
           return userInfo;
         } else {
-          console.warn('⚠️ validateToken: API成功但无用户数据:', response);
           return rejectWithValue({ message: response.message || 'Token无效', isAuthError: true });
         }
       } else {
@@ -155,14 +148,12 @@ export const validateToken = createAsyncThunk<User, void, { rejectValue: { messa
       }
 
     } catch (error) {
-      console.error('❌ validateToken: 验证失败:', error);
 
       // 检查是否是认证相关错误（401或特定业务错误码）
       const isAuthError = isAuthenticationError(error);
 
       if (isAuthError) {
         // 只有认证错误才清除本地存储
-        console.log('🧹 validateToken: 认证错误，清除本地认证信息');
         AuthManager.clearAuth();
         return rejectWithValue({
           message: toApiError(error, 'Token无效').message,
@@ -170,7 +161,6 @@ export const validateToken = createAsyncThunk<User, void, { rejectValue: { messa
         });
       } else {
         // 其他错误（网络错误等）不清除认证状态
-        console.log('⚠️ validateToken: 非认证错误，保持认证状态');
         return rejectWithValue({
           message: toApiError(error, '验证失败').message,
           isAuthError: false
@@ -296,14 +286,12 @@ const authSlice = createSlice({
         if (payload?.isAuthError) {
           state.refreshRequestId = null;
           // 认证错误静默处理，不设置错误状态，避免显示弹窗
-          console.log('🔇 getCurrentUser.rejected: 认证错误，静默清除认证状态');
           state.user = null;
           state.token = null;
           state.isAuthenticated = false;
           state.error = null; // 不设置错误，静默处理
         } else {
           // 非认证错误，清除认证状态并记录错误
-          console.log('⚠️ getCurrentUser.rejected: 非认证错误，清除认证状态');
           state.user = null;
           state.token = null;
           state.isAuthenticated = false;
@@ -331,14 +319,12 @@ const authSlice = createSlice({
         if (payload?.isAuthError) {
           state.refreshRequestId = null;
           // 认证错误静默处理，不设置错误状态，避免显示弹窗
-          console.log('🔇 validateToken.rejected: 认证错误，静默清除认证状态');
           state.user = null;
           state.token = null;
           state.isAuthenticated = false;
           state.error = null; // 不设置错误，静默处理
         } else {
           // 非认证错误，保持认证状态，只记录错误
-          console.log('⚠️ validateToken.rejected: 非认证错误，保持认证状态');
           state.error = payload?.message || '验证失败';
         }
       });

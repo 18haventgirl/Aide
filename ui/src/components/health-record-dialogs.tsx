@@ -84,11 +84,11 @@ export function HealthRecordDetailDialog({ userId, recordId, onClose, onEdit, on
   </div>;
 }
 
-interface FormProps { userId: number; selectedDate: string; record?: HealthRecord; onClose: () => void; onSaved: (record: HealthRecord) => void; onReload?: () => void }
-export function HealthRecordFormDialog({ userId, selectedDate, record, onClose, onSaved, onReload }: FormProps) {
+interface FormProps { initialType?: HealthRecordType; userId: number; selectedDate: string; record?: HealthRecord; onClose: () => void; onSaved: (record: HealthRecord) => void; onReload?: () => void }
+export function HealthRecordFormDialog({ userId, selectedDate, record, onClose, onSaved, onReload, initialType = 'symptom' }: FormProps) {
   const [precision, setPrecision] = useState<'day' | 'minute' | 'unknown'>(record?.time_precision || 'day');
   const [at, setAt] = useState(record?.observed_at.slice(0, 16) || `${selectedDate}T12:00`);
-  const [type, setType] = useState<HealthRecordType>(record?.record_type || 'symptom');
+  const [type, setType] = useState<HealthRecordType>(record?.record_type || initialType);
   const [title, setTitle] = useState(record?.title || '');
   const [summary, setSummary] = useState(record?.summary || '');
   const [detailEdits, setDetailEdits] = useState<Record<string, string>>({});
@@ -104,9 +104,11 @@ export function HealthRecordFormDialog({ userId, selectedDate, record, onClose, 
     try {
       const details = { ...(record?.details || {}) };
       for (const [key, value] of Object.entries(detailEdits)) {
-        if (key === 'severity' || key === 'temperature_c') {
+        if (key === 'severity' || key === 'temperature_c' || key === 'pulse_bpm') {
           const number = value.trim() ? Number(value) : null;
           if (number !== null && (!Number.isFinite(number) || (key === 'severity' && (number < 0 || number > 10)))) throw new Error('请填写有效的测量数值，疼痛程度应为0至10');
+          if (number !== null && key === 'pulse_bpm' && (!Number.isInteger(number) || number < 0 || number > 999)) throw new Error('静息心率请填写 0 至 999 的整数');
+          if (number !== null && key === 'temperature_c' && (number < 0 || number > 99 || !/^\d{1,2}(\.\d)?$/.test(value.trim()))) throw new Error('体温请填写 0 至 99 的数字，最多一位小数');
           details[key] = number;
         } else details[key] = key === 'associated_symptoms' ? value.split(/[,，、;；]/).map(text => text.trim()).filter(Boolean) : value.trim() || null;
       }

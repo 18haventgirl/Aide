@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, ArrowUpRight, CheckCircle2, ClipboardCheck, ChevronRight, FileText, History, Loader2, Plus, RefreshCw, ScanLine, Trash2, Upload } from 'lucide-react';
+import type { Capabilities } from '../studio/Navigation';
 import { WorkspaceHeader } from './workspace-header';
 import { Button } from './ui/button';
 import { ConfirmDialog, type Confirmation } from './ui/confirm-dialog';
@@ -32,7 +33,9 @@ function suggestedDate(document: MedicalDocument) {
   return '';
 }
 
-export function MedicalRecordParser({ onSaved }: { onSaved: () => void }) {
+export function MedicalRecordParser({ onSaved, options }: { onSaved: () => void; options: Capabilities }) {
+  const [approved, approve] = useState(false);
+  const permitted = options.parser === 'local' || approved;
   const [mode, setMode] = useState<'file' | 'text'>('file');
   const [text, setText] = useState('');
   const [file, setFile] = useState<File | null>(null);
@@ -77,11 +80,14 @@ export function MedicalRecordParser({ onSaved }: { onSaved: () => void }) {
   const reset = () => { setDraft(null); setFile(null); setText(''); setFields({}); setError(''); setHighlight([]); };
   const chooseFile = (selected: File | undefined) => {
     if (!selected) return;
+    if (!options.ocr && /\.(png|jpe?g)$/i.test(selected.name)) { setError('当前服务未安装 OCR，请粘贴文字或使用可复制文字的文件。'); return; }
     if (selected.size > 10 * 1024 * 1024 || selected.size === 0) { setError('请选择非空文件，且大小不超过 10 MB。'); return; }
     if (!/\.(pdf|png|jpe?g|docx|txt)$/i.test(selected.name)) { setError('支持 PDF、PNG、JPG、DOCX 和 TXT。'); return; }
     setFile(selected); setError('');
   };
   const parse = async () => {
+    if (!permitted || busy) return;
+    approve(false);
     setBusy('parsing'); setError('');
     try {
       const document = mode === 'file' && file ? await medicalDocumentAPI.parseFile(file) : await medicalDocumentAPI.parseText(text.trim());
@@ -166,11 +172,11 @@ export function MedicalRecordParser({ onSaved }: { onSaved: () => void }) {
             </div>
             <div className="p-5 sm:p-6">
               {mode === 'file' ? <>
-                <input ref={fileInput} type="file" className="sr-only" aria-label="选择病历文件" accept=".pdf,.png,.jpg,.jpeg,.docx,.txt" disabled={!!busy} onChange={e => chooseFile(e.target.files?.[0])} />
+                <input ref={fileInput} type="file" className="sr-only" aria-label="选择病历文件" accept={options.ocr ? '.pdf,.png,.jpg,.jpeg,.docx,.txt' : '.pdf,.docx,.txt'} disabled={!!busy} onChange={e => chooseFile(e.target.files?.[0])} />
                 <button type="button" disabled={!!busy} onClick={() => fileInput.current?.click()} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); if (!busy) chooseFile(e.dataTransfer.files[0]); }} className="flex min-h-48 w-full flex-col items-center justify-center rounded-xl border border-dashed border-primary/30 bg-primary/[0.025] px-4 py-6 text-center hover:border-primary hover:bg-primary/5 disabled:opacity-60 sm:min-h-48">
                   <span className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-border bg-card text-primary shadow-sm"><Upload className="h-6 w-6" strokeWidth={1.5} /></span>
                   <span className="max-w-full break-all text-base font-medium text-foreground">{file ? file.name : '选择文件，或拖放到这里'}</span>
-                  <span className="mt-2 text-sm leading-6 text-muted-foreground">{file ? `${(file.size / 1024).toFixed(0)} KB · 点击重新选择` : 'PDF、PNG、JPG、DOCX、TXT'}</span>
+                  <span className="mt-2 text-sm leading-6 text-muted-foreground">{file ? `${(file.size / 1024).toFixed(0)} KB · 点击重新选择` : options.ocr ? 'PDF、PNG、JPG、DOCX、TXT' : '文字 PDF、DOCX、TXT'}</span>
                   {!file && <span className="mt-4 rounded-md border border-border bg-card px-3 py-1.5 text-sm text-muted-foreground">单份不超过 10 MB · 最多 12 页</span>}
                 </button>
                 <p className="mt-3 text-sm leading-6 text-muted-foreground">请保持照片清晰、方向正确，完整保留就诊日期与医嘱。</p>
@@ -182,8 +188,11 @@ export function MedicalRecordParser({ onSaved }: { onSaved: () => void }) {
                 <p className="mt-2 text-right text-xs tabular-nums text-muted-foreground">{text.length.toLocaleString()} / 40,000</p>
               </>}
               <div className="mt-5 flex flex-col gap-4 border-t border-border pt-5 sm:flex-row sm:items-center sm:justify-between">
-                <p className="max-w-sm text-sm leading-6 text-muted-foreground">解析后可逐项核对、修改，确认后再保存到身体状况。</p>
-                <Button onClick={() => void parse()} disabled={!!busy || (mode === 'file' ? !file : text.trim().length < 10)} className="shrink-0">{busy === 'parsing' ? <><Loader2 className="h-4 w-4 animate-spin" />正在解析…</> : <><ScanLine className="h-4 w-4" />开始解析</>}</Button>
+                {options.parser === 'provider'
+                  ? <label className="text-sm leading-6 text-amber-900"><input type="checkbox" checked={approved} disabled={!!busy}
+                    onChange={e => approve(e.target.checked)} /> 我同意将本次文档提取的文字发送至已配置的模型服务。</label>
+                  : <p className="max-w-sm text-sm leading-6 text-muted-foreground">当前服务器本地解析，不调用外部模型。请保留“主诉”“医嘱”等字段标题。</p>}
+                <Button onClick={() => void parse()} disabled={!permitted || !!busy || (mode === 'file' ? !file : text.trim().length < 10)} className="shrink-0">{busy === 'parsing' ? <><Loader2 className="h-4 w-4 animate-spin" />正在解析…</> : <><ScanLine className="h-4 w-4" />开始解析</>}</Button>
               </div>
             </div>
           </div>
@@ -198,7 +207,7 @@ export function MedicalRecordParser({ onSaved }: { onSaved: () => void }) {
             <div className="px-1">
               <h3 className="flex items-center gap-2 text-base font-medium"><ClipboardCheck className="h-4 w-4 text-primary" />每项信息，都能回看原文</h3>
               <p className="mt-2 text-sm leading-6 text-muted-foreground">提取基本信息、就诊经过、原文诊断与医嘱。点击字段依据，可回到原文核对。</p>
-              <div className="mt-4 border-t border-border pt-4 text-sm leading-6 text-muted-foreground">原文会发送至已配置的解析服务；解析结果会先保存为待核对记录。</div>
+              <div className="mt-4 border-t border-border pt-4 text-sm leading-6 text-muted-foreground">提取出的原文与解析结果会保存为待核对记录。只有确认后才会加入健康档案。{!options.ocr && '当前未启用扫描件识别。'}</div>
             </div>
           </aside>
         </div>

@@ -43,6 +43,7 @@ test('history shows changed health fields and excludes internal metadata', () =>
 
 test('legacy detail names remain editable without adding a duplicate temperature field', () => {
   const fields = healthEditableFields('vital', { 体温: '36.8℃', 测量时间: '09:00', _time: {} });
-  assert.deepEqual(fields, ['体温', '测量时间']);
-  assert.deepEqual(healthEditableFields('vital', {}), ['temperature_c']);
+  assert.deepEqual(fields, ['pulse_bpm', '体温', '测量时间']);
+  assert.deepEqual(healthEditableFields('vital', { 静息心率: 75 }), ['temperature_c', '静息心率']);
+  assert.deepEqual(healthEditableFields('vital', {}), ['temperature_c', 'pulse_bpm']);
 });

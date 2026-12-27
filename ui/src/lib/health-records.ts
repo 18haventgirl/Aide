@@ -3,14 +3,14 @@ import type { HealthRecord, HealthRecordChange, HealthRecordCreateRequest } from
 export const healthTypeLabels = { symptom: '症状', vital: '测量', medication: '用药', visit: '就诊' };
 export const healthDetailLabels: Record<string, string> = {
   body_site: '部位', severity: '程度', onset: '开始时间', duration: '持续时间', trend: '变化',
-  temperature_c: '体温（℃）', associated_symptoms: '伴随症状', trigger: '诱因', relief: '缓解情况',
+  temperature_c: '体温（℃）', pulse_bpm: '静息心率（次/分）', associated_symptoms: '伴随症状', trigger: '诱因', relief: '缓解情况',
   medication_name: '药品名称', dose_text: '实际服用情况', visit_facility: '就诊机构', user_note: '补充记录',
 };
 
 export function healthEditableFields(type: HealthRecord['record_type'], details: Record<string, unknown>): string[] {
   const fields = { symptom: ['body_site', 'severity', 'duration', 'trend', 'associated_symptoms'],
-    vital: ['temperature_c'], medication: ['medication_name', 'dose_text'], visit: ['visit_facility', 'user_note'] };
-  const aliases: Record<string, string[]> = { temperature_c: ['体温', '体温值'], body_site: ['部位'],
+    vital: ['temperature_c', 'pulse_bpm'], medication: ['medication_name', 'dose_text'], visit: ['visit_facility', 'user_note'] };
+  const aliases: Record<string, string[]> = { temperature_c: ['体温', '体温值'], pulse_bpm: ['静息心率', 'resting_pulse_bpm'], body_site: ['部位'],
     severity: ['程度'], duration: ['持续时间'], trend: ['变化'], medication_name: ['药品名称', '药名'], dose_text: ['实际服用情况'] };
   const defaults = fields[type].filter(key => key in details || !(aliases[key] || []).some(alias => alias in details));
   return [...new Set([...defaults, ...Object.keys(details).filter(key => !key.startsWith('_'))])];

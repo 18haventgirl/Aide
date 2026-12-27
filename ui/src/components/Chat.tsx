@@ -13,6 +13,7 @@ interface ChatProps {
   messages: Message[];
   onSendMessage: (message: string) => void;
   isLoading?: boolean;
+  onStop?: () => void;
   streamingResponse?: string;
   wsStatus?: WebSocketConnectionStatus;
   conversationId?: string | null;
@@ -21,7 +22,7 @@ interface ChatProps {
 }
 
 export function Chat({
-  messages, onSendMessage, isLoading, streamingResponse,
+  messages, onSendMessage, isLoading, streamingResponse, onStop,
   wsStatus = 'disconnected', conversationId, onSelectConversation, conversationListKey,
 }: ChatProps) {
   const { user } = useAppSelector(s => s.auth);
@@ -194,7 +195,7 @@ export function Chat({
               onCompositionEnd={() => setIsComposing(false)}
               disabled={!connected}
             />
-            <button
+            {onStop ? <Button variant="outline" aria-label="停止生成" onClick={onStop}>停止</Button> : <button
               aria-label="发送消息"
               disabled={!connected || !inputText.trim() || isSending || isLoading}
               onClick={handleSend}
@@ -205,7 +206,7 @@ export function Chat({
               }`}
             >
               {isSending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-            </button>
+            </button>}
           </div>
         </div>
       </div>

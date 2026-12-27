@@ -39,13 +39,19 @@ VISITS = {
 查体：体温 36.6 ℃。
 处理：本次未调整用药。
 医嘱：复诊时带上体温记录和既往检查报告。""",
+    16: """主诉：晨起偶有干咳。
+现病史：昨晚未再咳醒，晨起有轻微咳嗽。
+过敏史：自述花粉过敏。
+查体：体温 36.5 ℃。
+处理：本次未开药。
+医嘱：下次就诊带上用药清单和测量记录。""",
 }
 TEMPERATURES = [37.5, 38.1, 38.4, 37.9, 37.4, 37.6, 37.0, 36.8, 37.1, 36.9, 36.7, 36.8, 36.5, 36.6]
 PULSES = [85, 91, 93, 87, 84, 85, 78, 76, 80, 78, 72, 73, 70, 71]
 
 
 def build():
-    records, sources = [], {}
+    records, sources, preview = [], {}, None
     for day, body in VISITS.items():
         when = date(2026, 11, day).isoformat()
         dept = "全科门诊" if day == 3 else "呼吸内科"
@@ -60,6 +66,9 @@ def build():
         record.details = {FIELD_LABELS[key]: value for key, value in fields.items() if value}
         document = MedicalDocument(public_id=public_id, result_json=json.dumps(result),
                                    reviewed_json=json.dumps({"fields": fields, "observed_date": when}))
+        if day == 16:
+            preview = {"record": project(record, 1, document), "lines": result["source_lines"]}
+            continue
         records.append(project(record, 1, document))
         sources[public_id] = result["source_lines"]
 
@@ -75,7 +84,7 @@ def build():
     manual(12, 19, "symptom", "咳嗽减少", "白天咳嗽次数减少，昨晚没有咳醒。", {"trend": "减少"})
     manual(14, 20, "medication", "用药记录", "已整理本次就诊的用药清单，未自行加药。", {})
     return {"schema": "aide.evidence.v1", "records": sorted(records, key=lambda item: item["at"], reverse=True),
-            "sources": sources, "limited": False}
+            "sources": sources, "preview": preview, "limited": False}
 
 
 if __name__ == "__main__":

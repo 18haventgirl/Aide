@@ -1053,5 +1053,163 @@
       }
     ]
   },
+  "preview": {
+    "record": {
+      "id": 16,
+      "revision": 1,
+      "at": "2026-11-16T00:00:00",
+      "precision": "day",
+      "type": "visit",
+      "title": "门诊病历",
+      "source": "document",
+      "document": "sample-16",
+      "facts": [
+        {
+          "key": "hospital",
+          "label": "医疗机构",
+          "value": "云杉示例医院",
+          "kind": "source",
+          "refs": [
+            "p1-l2"
+          ]
+        },
+        {
+          "key": "department",
+          "label": "科室",
+          "value": "呼吸内科",
+          "kind": "source",
+          "refs": [
+            "p1-l3"
+          ]
+        },
+        {
+          "key": "chief_complaint",
+          "label": "主诉",
+          "value": "晨起偶有干咳。",
+          "kind": "source",
+          "refs": [
+            "p1-l5"
+          ]
+        },
+        {
+          "key": "present_history",
+          "label": "现病史",
+          "value": "昨晚未再咳醒，晨起有轻微咳嗽。",
+          "kind": "source",
+          "refs": [
+            "p1-l6"
+          ]
+        },
+        {
+          "key": "allergies",
+          "label": "过敏史",
+          "value": "自述花粉过敏。",
+          "kind": "source",
+          "refs": [
+            "p1-l7"
+          ]
+        },
+        {
+          "key": "examination",
+          "label": "查体与检查",
+          "value": "体温 36.5 ℃。",
+          "kind": "source",
+          "refs": [
+            "p1-l8"
+          ]
+        },
+        {
+          "key": "treatment",
+          "label": "诊疗经过 / 用药",
+          "value": "本次未开药。",
+          "kind": "source",
+          "refs": [
+            "p1-l9"
+          ]
+        },
+        {
+          "key": "discharge_advice",
+          "label": "医嘱 / 随访",
+          "value": "下次就诊带上用药清单和测量记录。",
+          "kind": "source",
+          "refs": [
+            "p1-l10"
+          ]
+        }
+      ]
+    },
+    "lines": [
+      {
+        "id": "p1-l1",
+        "page": 1,
+        "text": "【虚构样例 · 无真实患者】",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l2",
+        "page": 1,
+        "text": "云杉示例医院 门诊病历",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l3",
+        "page": 1,
+        "text": "科室：呼吸内科",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l4",
+        "page": 1,
+        "text": "就诊日期：2026-11-16",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l5",
+        "page": 1,
+        "text": "主诉：晨起偶有干咳。",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l6",
+        "page": 1,
+        "text": "现病史：昨晚未再咳醒，晨起有轻微咳嗽。",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l7",
+        "page": 1,
+        "text": "过敏史：自述花粉过敏。",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l8",
+        "page": 1,
+        "text": "查体：体温 36.5 ℃。",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l9",
+        "page": 1,
+        "text": "处理：本次未开药。",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l10",
+        "page": 1,
+        "text": "医嘱：下次就诊带上用药清单和测量记录。",
+        "method": "text",
+        "confidence": null
+      }
+    ]
+  },
   "limited": false
 }
