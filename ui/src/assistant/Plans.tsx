@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { toApiError } from '../lib/api-errors';
-import { ArrowLeft, ArrowRight, Bell, BellOff, CalendarClock, Check, ChevronRight, Circle, CircleCheck, Clock3, ExternalLink, FilePenLine, FileText, History, ListChecks, Plus, RotateCcw, Sparkles, Trash2, Undo2 } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Bell, BellOff, CalendarClock, Check, ChevronRight, Circle, CircleCheck, Clock3, ExternalLink, FilePenLine, FileText, History, ListChecks, Plus, RotateCcw, Search, Sparkles, Trash2, Undo2 } from 'lucide-react';
 import type { ModelTarget } from '../studio/Navigation';
 import { Modal } from '../studio/Reader';
 import { personalApi, useOperation } from './api';
@@ -47,23 +47,82 @@ export function PlanRow({ plan, now, actions }: { plan: Plan; now: string; actio
   </button>;
 }
 
+function PlanCard({ plan, now, actions }: { plan: Plan; now: string; actions: Actions }) {
+  const steps = pending(plan), next = steps[0], draft = plan.state === 'draft';
+  const minutes = steps.reduce((n, s) => n + s.minutes, 0);
+  const status = paused(plan, now) && plan.state === 'active';
+  const delivered = plan.steps.filter(s => s.delivered).length;
+  const Icon = draft ? FilePenLine : next ? ListChecks : CircleCheck;
+  return <article className="pa-card pa-project" data-state={plan.state}>
+    <div className="pa-between">
+      <div className="pa-row">
+        <span className="pa-stamp"><Icon size={21} /></span>
+        <div><small>{sources[plan.source]}</small><h2><button onClick={() => actions.view(plan.key)}>{plan.title}</button></h2></div>
+      </div>
+      <span className="pa-tag" data-tone={plan.state}>{state(plan)}</span>
+    </div>
+    {plan.goal !== plan.title && <p>{plan.goal}</p>}
+    {draft ? <div className="pa-row pa-meta"><Clock3 size={15} />{plan.steps.length} 步 · 共 {minutes} 分钟 · 未写入待办</div>
+      : <Progress plan={plan} />}
+    <div className="pa-between pa-project-foot">
+      <div className="pa-row">
+        {status && <small><BellOff size={15} />今天已静音</small>}
+        <small><CalendarClock size={15} />{draft ? dateTime(plan.changed, now) + ' 保存' :
+          next ? '还需 ' + minutes + ' 分钟' : dateTime(plan.changed, now) + ' 更新'}</small>
+        {!!delivered && <small><FileText size={15} />{delivered} 篇已交付</small>}
+      </div>
+      {draft ? <button className="pa-plain" onClick={() => actions.edit({ kind: 'plan', current: plan })}>继续编辑<ArrowRight size={15} /></button>
+        : <button className="pa-plain" onClick={() => actions.view(plan.key)}>查看计划<ArrowRight size={15} /></button>}
+    </div>
+  </article>;
+}
+
+function Upcoming({ plans, actions, now }: { plans: Plan[]; actions: Actions; now: string }) {
+  const items = plans.filter(p => p.state === 'active').flatMap(plan =>
+    pending(plan).filter(s => !!s.start).map(step => ({ step, plan })))
+    .sort((a, b) => a.step.start!.localeCompare(b.step.start!)).slice(0, 6);
+  if (!items.length) return null;
+  return <aside className="pa-card pa-upcoming">
+    <h2><CalendarClock size={19} />待办时间线</h2>
+    <ol>{items.map(({ plan, step }) => {
+      const late = !!step.end && step.end <= now;
+      return <li key={plan.key + step.position} data-late={late}>
+        <button onClick={() => actions.view(plan.key)}>
+          <small>{interval(step, now)}{late && ' · 已过时段'}</small>
+          <strong>{step.title}</strong>
+          <span>{plan.title} · {step.minutes} 分钟</span>
+        </button>
+      </li>;
+    })}</ol>
+  </aside>;
+}
+
 export function Plans({ plans, current, actions, now }: { plans: Plan[]; current?: Plan; actions: Actions; now: string }) {
   const [tab, setTab] = useState<'all' | Plan['state']>('all');
+  const [query, search] = useState('');
   if (current) return <Detail plan={current} actions={actions} now={now} />;
-  const filtered = plans.filter(plan => tab === 'all' || tab === plan.state);
+  const matches = plans.filter(p => [p.title, p.goal, ...p.steps.map(s => s.title)]
+    .some(s => s.toLowerCase().includes(query.trim().toLowerCase())));
+  const filtered = matches.filter(plan => tab === 'all' || tab === plan.state);
+  const timed = filtered.some(p => p.state === 'active' && pending(p).some(s => s.start));
   return <>
-    <div className="pa-between pa-heading"><div><h1>行动计划</h1><p>把想做的事排进具体时段，一步步交付。</p></div>
+    <div className="pa-between pa-heading pa-library-title"><div><h1>行动计划</h1><p>从一个目标到每一步安排，随时调整进度。</p></div>
       <button className="a-btn a-primary" onClick={() => actions.edit({ kind: 'plan' })}><Plus size={17} />新建计划</button></div>
-    {plans.length ? <>
-      <div className="pa-row pa-filters">{(['all', 'active', 'draft', 'closed'] as const).map(k => <button className="pa-chip"
-        key={k} aria-pressed={tab === k} onClick={() => setTab(k)}>{k === 'all' ? '全部' : states[k]} {k === 'all' ? plans.length : plans.filter(p => p.state === k).length}</button>)}</div>
-      <div className="pa-card pa-index">
-        {filtered.length ? filtered.map(plan => <PlanRow key={plan.key} plan={plan} now={now} actions={actions} />)
-          : <p>这里还没有计划。</p>}
-      </div>
-    </> : <div className="pa-card pa-center"><ListChecks size={32} /><h2>从一个具体目标开始</h2>
-      <p>选择下面的例子试试，也可以写下自己的目标。确认前不会创建待办。</p>
+    {plans.length > 0 && <div className="pa-between pa-filters">
+      <div className="pa-row">{(['all', 'active', 'draft', 'closed'] as const).map(k => <button className="pa-chip"
+        key={k} aria-pressed={tab === k} onClick={() => setTab(k)}>{k === 'all' ? '全部' : states[k]} {k === 'all' ? matches.length : matches.filter(p => p.state === k).length}</button>)}</div>
+      <label className="pa-search"><Search size={17} /><input value={query} onChange={e => search(e.target.value)} aria-label="搜索计划或步骤" type="search" placeholder="搜索计划或步骤" /></label>
+    </div>}
+    {!plans.length ? <div className="pa-card pa-center">
+      <span className="pa-stamp"><ListChecks size={26} /></span><h2>从一个具体目标开始</h2>
+      <p>选个例子试试，或写下自己的目标。确认后才会创建待办。</p>
       {examples.map(goal => <button key={goal} className="pa-sample" onClick={() => actions.edit({ kind: 'plan', initial: goal })}>{goal}<ArrowRight size={16} /></button>)}
+    </div> : !filtered.length ? <div className="pa-card pa-center">
+      <Search size={23} /><h2>{query.trim() ? '找不到匹配的计划' : '这个分类里还没有计划'}</h2>
+      <button className="a-btn" onClick={() => { setTab('all'); search(''); }}>查看全部</button>
+    </div> : <div className="pa-library" data-side={timed}>
+      <div className="pa-projects">{filtered.map(plan => <PlanCard key={plan.key} plan={plan} now={now} actions={actions} />)}</div>
+      <Upcoming plans={filtered} now={now} actions={actions} />
     </div>}
   </>;
 }

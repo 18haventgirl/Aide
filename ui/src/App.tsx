@@ -13,6 +13,7 @@ import './studio/studio.css';
 import './assistant/assistant.css';
 import './assistant/shell.css';
 import './assistant/conversation.css';
+import './assistant/library.css';
 
 const Tour = lazy(() => import('./assistant/Tour'));
 

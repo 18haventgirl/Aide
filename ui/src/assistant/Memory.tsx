@@ -1,10 +1,11 @@
 import { useId, useMemo, useState } from 'react';
-import { ArrowRight, BookHeart, Brain, Check, ChevronDown, CirclePause, CirclePlay, LockKeyhole, PencilLine, Pin, Plus, Search, Trash2, X } from 'lucide-react';
+import { ArrowRight, BookHeart, BookOpen, Brain, ChevronDown, Clock3, Flag, ListFilter, CirclePause, CirclePlay, LockKeyhole, PencilLine, Pin, Plus, Search, Trash2, X } from 'lucide-react';
+import type { PlanRequest } from './Planner';
 import { Modal } from '../studio/Reader';
 import { personalApi, useOperation } from './api';
-import { activeRefs, categories, dateTime, rankMemories, type Category, type Memory, type MemoryInput, type MemoryRef } from './domain';
+import { activeRefs, categories, dateTime, rankMemories, routineChoices, suggestedSchedule, type Category, type Memory, type MemoryInput, type MemoryRef } from './domain';
 
-export type MemoryRequest = { kind: 'memory'; initial?: string; source?: 'chat' | 'manual'; current?: Memory; forget?: boolean; onSaved?: () => void };
+export type MemoryRequest = { kind: 'memory'; initial?: string; category?: Category; source?: 'chat' | 'manual'; current?: Memory; forget?: boolean; onSaved?: () => void };
 const labels = Object.keys(categories) as Category[];
 const refOf = (m: Memory) => ({ key: m.key, version: m.version });
 
@@ -56,7 +57,7 @@ export function MemoryEditor({ request, close, saved }: {
 }) {
   const { current, forget, initial, source } = request;
   const [body, setBody] = useState(current?.body ?? initial ?? '');
-  const [category, setCategory] = useState<Category>(current?.category ?? 'preference');
+  const [category, setCategory] = useState<Category>(current?.category ?? request.category ?? 'preference');
   const [pinned, setPinned] = useState(current?.pinned ?? false);
   const [enabled, setEnabled] = useState(current?.enabled ?? true);
   const { busy, run, error } = useOperation();
@@ -97,9 +98,51 @@ export function MemoryEditor({ request, close, saved }: {
   </Modal>;
 }
 
-export function MemoryLibrary({ items, now, edit, saved }: {
-  items: Memory[]; now: string; edit: (request: MemoryRequest) => void; saved: (notice: string) => void;
-}) {
+const seeds = [
+  { id: 'preference', icon: ListFilter, label: '回答方式', body: '回答时先给出结论和下一步，再说明原因。' },
+  { id: 'routine', icon: Clock3, label: '专注时间', body: '工作日晚上七点半有 45 分钟可以专注。' },
+  { id: 'goal', icon: Flag, label: '近期目标', body: '这学期想练好英语口语，每周做一次复盘。' },
+  { id: 'context', icon: BookOpen, label: '个人背景', body: '我刚开始学习编程，喜欢通过小项目理解概念。' },
+] as const;
+
+type LibraryProps = {
+  items: Memory[]; now: string; edit: (request: MemoryRequest | PlanRequest) => void; saved: (notice: string) => void;
+};
+
+function RoutinePanel({ items, now, edit }: Omit<LibraryProps, 'saved'>) {
+  const choices = routineChoices(items, suggestedSchedule(now, ''));
+  const [selected, choose] = useState('');
+  const pick = choices.find(c => c.memory.key === selected) ?? choices[0];
+  return <aside className="pa-tools">
+    <section className="pa-card pa-window">
+      <h2><Clock3 size={18} />我的专注时段</h2>
+      {pick ? <>
+        {choices.length > 1 && <select className="pa-field" value={pick.memory.key} aria-label="选择时间偏好" onChange={e => choose(e.target.value)}>
+          {choices.map(c => <option value={c.memory.key} key={c.memory.key}>{c.memory.body}</option>)}
+        </select>}
+        <div className="pa-clock"><strong>{pick.next.clock}</strong><span>开始 · {pick.next.minutes} 分钟</span></div>
+        <div className="pa-days" aria-hidden="true">{[...'一二三四五六日'].map((d, i) =>
+          <span key={d} data-on={!pick.next.weekdays || i < 5}>{d}</span>)}</div>
+        <p>{pick.next.weekdays ? '仅工作日' : '每天'} · 按记忆试排，未说明的项目采用默认值。</p>
+        <button className="pa-cite" onClick={() => edit({ kind: 'memory', current: pick.memory })}>
+          <span>{pick.memory.body}</span><PencilLine size={14} />
+        </button>
+        <button className="a-btn" onClick={() => edit({ kind: 'plan', routine: pick.next })}>用这个时段规划<ArrowRight size={15} /></button>
+      </> : <>
+        <p>记下哪几天有空、几点开始、能用多久。下次做计划就能直接填入。</p>
+        <button className="a-btn" onClick={() => edit({ kind: 'memory', category: 'routine', initial: seeds[1].body })}>
+          <Plus size={16} />设置时间偏好</button>
+      </>}
+    </section>
+    <section className="pa-card pa-protection">
+      <h2><LockKeyhole size={18} />记忆由你管理</h2>
+      <p>选用的原文会随消息发给模型。只填入时段不会发送记忆原文。</p>
+      <p>停用或忘记可阻止下次选用，之前的对话和笔记仍会保留。</p>
+    </section>
+  </aside>;
+}
+
+export function MemoryLibrary({ items, now, edit, saved }: LibraryProps) {
   const [filter, setFilter] = useState<Category | 'all' | 'paused'>('all');
   const [text, setText] = useState('');
   const { run, busy, error } = useOperation();
@@ -113,8 +156,8 @@ export function MemoryLibrary({ items, now, edit, saved }: {
     });
   }
   return <>
-    <div className="pa-between pa-heading">
-      <div><h1>长期记忆</h1><p>跨会话保留的偏好、习惯和目标。由你决定每次让 Aide 参考哪些内容。</p></div>
+    <div className="pa-between pa-heading pa-library-title">
+      <div><h1>长期记忆</h1><p>记住你的偏好、习惯和目标。每次由你选择参考哪些记忆。</p></div>
       <button className="a-btn a-primary" onClick={() => edit({ kind: 'memory' })}><Plus size={17} />添加记忆</button>
     </div>
     {items.length > 0 && <div className="pa-between pa-filters">
@@ -125,13 +168,21 @@ export function MemoryLibrary({ items, now, edit, saved }: {
       <label className="pa-search"><Search size={17} /><input value={text} onChange={e => setText(e.target.value)} aria-label="搜索记忆" type="search" placeholder="搜索记忆" /></label>
     </div>}
     {error && <p className="pa-warn" role="alert">{error}</p>}
-    {!items.length ? <div className="pa-card pa-center">
-      <BookHeart size={30} /><h2>先告诉 Aide 一件关于你的事</h2>
-      <p>写一条经常需要重复交代的偏好，下一次就可以直接选用。</p>
-      {['我希望先看到结论和下一步，再看背景。', '工作日晚上七点后有 45 分钟可以专注。'].map(s => <button key={s}
-        className="pa-sample" onClick={() => edit({ kind: 'memory', initial: s })}>{s}<ArrowRight size={16} /></button>)}
-    </div> : !filtered.length ? <p className="pa-card">没有匹配的记忆，请换个关键词或分类。</p> :
-      <div className="pa-grid-memory">{filtered.map(m => <article className="pa-card pa-memory" key={m.key} data-on={m.enabled}>
+    <div className="pa-library" data-side="true">
+      <div className="pa-collection">
+        {!items.length ? <div className="pa-card pa-seeds">
+          <h2><BookHeart size={19} />你希望 Aide 记住什么？</h2>
+          <p>从常说的一句话开始。选个示例，改成你的习惯再保存。</p>
+          {seeds.map(({ id, body, label, icon: Icon }) => <button key={id} className="pa-seed" data-tone={id}
+            onClick={() => edit({ kind: 'memory', category: id, initial: body })}>
+            <span className="pa-stamp"><Icon size={19} /></span>
+            <span><strong>{label}</strong><small>{body}</small></span><ArrowRight size={16} />
+          </button>)}
+        </div> : !filtered.length ? <div className="pa-card pa-center">
+          <Search size={22} /><h2>没有匹配的记忆</h2>
+          <button className="a-btn" onClick={() => { setFilter('all'); setText(''); }}>查看全部</button>
+        </div> :
+      <div className="pa-grid-memory" data-single={filtered.length === 1}>{filtered.map(m => <article className="pa-card pa-memory" key={m.key} data-on={m.enabled}>
         <div className="pa-between">
           <div className="pa-row"><span className="pa-tag" data-tone={m.category}>{categories[m.category]}</span>
             {!m.enabled && <span className="pa-faint">已停用</span>}{m.pinned && <span className="pa-faint">已置顶</span>}</div>
@@ -147,6 +198,8 @@ export function MemoryLibrary({ items, now, edit, saved }: {
           <button className="pa-plain pa-push" onClick={() => edit({ kind: 'memory', current: m, forget: true })}><Trash2 size={15} />忘记</button>
         </div>
       </article>)}</div>}
-    {items.length > 0 && <p className="pa-help"><Check size={16} />置顶只影响排序。停用或忘记会阻止下一次引用，已发送的历史记录仍会保留。</p>}
+      </div>
+      <RoutinePanel items={items} edit={edit} now={now} />
+    </div>
   </>;
 }
