@@ -39,6 +39,9 @@ def configure(path: Path = SECRET) -> None:
     if os.getenv("OPENAI_API_KEY"):
         raise ValueError("Use the mounted model key file only. Remove OPENAI_API_KEY from container configuration.")
     base = os.getenv("OPENAI_API_BASE_URL", "").rstrip("/")
+    protocol = os.getenv("AIDE_TOOL_PROTOCOL", "native")
+    if protocol not in {"native", "structured"}:
+        raise ValueError("AIDE_TOOL_PROTOCOL must be native or structured.")
     tools = _model("OPENAI_CHAT_MODEL")
     text = _model("AIDE_TEXT_CHAT_MODEL")
     try:
@@ -51,7 +54,7 @@ def configure(path: Path = SECRET) -> None:
     key = _credential(path)
     os.environ.update(
         OPENAI_API_KEY=key, OPENAI_API_BASE_URL=base, OPENAI_BASE_URL=base,
-        OPENAI_CHAT_MODEL=tools, AIDE_TEXT_CHAT_MODEL=text, AIDE_ENABLE_AGENTS="true",
+        OPENAI_CHAT_MODEL=tools, AIDE_TEXT_CHAT_MODEL=text, AIDE_ENABLE_AGENTS="true", AIDE_TOOL_PROTOCOL=protocol,
         PYTHON_DOTENV_DISABLED="1", AIDE_MODEL_ADAPTER="openai", AIDE_PARSER_MODE="local",
         OPENAI_AGENTS_DISABLE_TRACING="1", AIDE_EXTERNAL_MCP="false",
         MEDICAL_WARMUP="false", MEDICAL_USE_RERANKER="false",

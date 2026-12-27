@@ -16,6 +16,8 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from service.services.assistant_schedule import AssistantProblem, MemoryRef
 from service.services.assistant_generation import with_memory
 from service.services.assistant_service import AssistantService
+from service.services.record_commands import Review, record_command, requested_write
+from service.services.record_tools import RecordQuery, capture, search_records
 
 # 导入认证核心模块
 from core.auth_core import AdminUser, auth_service
@@ -29,6 +31,7 @@ from service.services.health_time import china_local_datetime
 # 导入agent相关模块
 from agent.personal_assistant_manager import PersonalAssistantContext
 from agent.agent_session import AgentSessionManager
+from agent.personal_tools import literal_note_agent
 from agents import Runner
 from openai import APITimeoutError
 from agents.items import ItemHelpers, MessageOutputItem, HandoffOutputItem, ToolCallItem, ToolCallOutputItem
@@ -122,6 +125,8 @@ class ChatResponse(BaseModel):
     is_error: bool = False
     error_message: str = ""
     write_receipts: List[str] = []
+    record_links: List[str] = []
+    record_action: Optional[Dict[str, str]] = None
     citations: List[Dict[str, Any]] = []
     knowledge_status: Optional[str] = None
     medical_preview: bool = False
@@ -280,6 +285,78 @@ def _conversation_input(items: list[dict]) -> list[dict]:
     return history
 
 
+async def _record_turn(command, response, context, send):
+    """Run one bounded first-party operation. No provider, model history or tool arguments."""
+    if isinstance(command, Review):
+        response.record_action = {"kind": command.kind, "key": context.record_turn}
+        label = "笔记" if command.kind == "note" else "待办"
+        return f"请先核对这条{label}的内容。你可以编辑或用 AI 整理，确认后才会保存。"
+
+    async def activity(kind, label):
+        response.events.append(AgentEvent(
+            id=uuid4().hex, type=kind, agent=response.current_agent, content=label))
+        await send({"type": "activity", "events": [item.model_dump() for item in response.events]})
+
+    workspace = service_manager.get_service("personal_workspace", AssistantService)
+    if isinstance(command, RecordQuery):
+        await activity("tool_call", "personal_search")
+        result = await asyncio.to_thread(search_records, workspace, context.user_id, command)
+        response.record_action = {"kind": "search", "scope": command.kind, "phrase": command.phrase}
+        if command.period != "any":
+            response.record_action["period"] = command.period
+        count = len(result["items"])
+        label = {"note": "笔记", "todo": "待办", "pending": "未完成的待办",
+                 "done": "已完成的待办", "all": "记录"}[command.kind]
+        if command.period.startswith("finished_"):
+            label = "今天完成的待办" if command.period == "finished_today" else "昨天完成的待办"
+        else:
+            label = {"any": "", "today": "今天到期的", "tomorrow": "明天到期的",
+                     "overdue": "已逾期的"}[command.period] + label
+        if count:
+            amount = f"超过 {count}" if result["more"] else str(count)
+            reply = f"找到 {amount} 条{label}。打开结果可以查看正文，或继续筛选。"
+        else:
+            reply = f"没有找到匹配的{label}。可以换一个关键词或筛选条件。"
+    else:
+        await activity("tool_call", "personal_save")
+        row = await asyncio.to_thread(capture, workspace, context.user_id, context.record_turn, command)
+        context.record_links.append(row["key"])
+        context.write_receipts.append(command.kind + "_saved")
+        reply = "已保存到我的笔记。" if command.kind == "note" else "已添加到我的待办。"
+        if command.due_at:
+            reply += f"截止时间为北京时间 {command.due_at:%Y-%m-%d %H:%M}。"
+    await activity("tool_output", "工具已返回结果")
+    return reply
+
+
+async def _model_turn(agent, history, context, response, send, *, write=None):
+    result = Runner.run_streamed(agent, input=history, context=context)
+    try:
+        async for event in result.stream_events():
+            update = _stream_update(event, response)
+            if update and (not write or update.get("type") != "text_delta"):
+                await send(update)
+        if write:
+            response.messages.clear()
+            if write + "_saved" in context.write_receipts:
+                return "笔记已写入我的记录。" if write == "note" else "待办已写入我的记录。"
+            if not context.write_receipts:
+                response.record_action = {"kind": write, "key": context.record_turn}
+                return "这次没有收到写入回执。请核对原文，确认后再保存。"
+            return "请核对下面的系统回执，其他操作尚未确认。"
+        if not response.messages:
+            raise RuntimeError("Empty assistant response")
+    except (asyncio.CancelledError, Exception) as exc:
+        # The SDK has its own producer. Never retry a committed action to obtain
+        # the model's summary, or treat the lack of that summary as a failed write.
+        result.cancel()
+        if not context.write_receipts or isinstance(exc, (ConnectionError, asyncio.CancelledError)):
+            raise
+        response.messages.clear()
+        return "以下操作已由系统确认。模型未完成后续回复，请核对回执后再处理其他事项。"
+    return None
+
+
 async def handle_stream_chat(
     user_id: str, message: str, connection_id: str, authenticated_user: Optional[Dict[str, Any]] = None,
     conversation_id: Optional[str] = None, mode: Optional[str] = None,
@@ -295,32 +372,45 @@ async def handle_stream_chat(
         selected = await asyncio.to_thread(workspace.resolve, int(user_id), memory_refs)
     manager = get_session_manager_for_user(int(user_id))
     context = initialize_context(int(user_id)).model_copy(deep=True)
-    if mode == "text":
+    now = china_local_datetime()
+    direct = record_command(message, now) if mode in (None, "general") else None
+    write = requested_write(message) if mode in (None, "general") and not direct else None
+    literal = (write == "note" and "标题" in message and ("正文" in message or "内容" in message)
+               and "调用" in message and "工具" in message and len(message) <= 10000)
+    if literal:
+        agent = literal_note_agent(_get_agent_by_name("Personal Assistant Agent"), message)
+    elif direct:
+        agent = _get_agent_by_name("Personal Assistant Agent")
+    elif mode == "text":
         agent = performance_manager.get_assistant_manager().get_text_agent()
     else:
         agent = _get_agent_by_name("Medical Health Agent" if mode == "medical" else "Triage Agent")
     cid = conversation_id or uuid4().hex
     context.write_receipts.clear()
+    context.record_links.clear()
+    context.record_turn = uuid4().hex
+    context.requested_write = write
+    context.record_instruction = message if mode in (None, "general") else ""
     context.conversation_id = cid
     session = await manager.get_session(cid)
     if session is None:
         raise RuntimeError("Conversation unavailable")
     session.set_context(context)
     session.set_current_agent(agent.name)
-    if not await session.save_message(message, "user"):
+    privacy = {"private_record": True} if direct else {}
+    if not await session.save_message(message, "user", extra_data=privacy):
         raise RuntimeError("Cannot persist message before running tools")
     context.health_message_id = session.last_saved_user_message_id
-    context.health_reference_at = china_local_datetime()
+    context.health_reference_at = now
 
     # save_message maintains the window. Never overwrite it with just the most
     # recent pair or append the answer twice via save_state.
     stored = session.get_state()["input_items"]
-    history = with_memory(_conversation_input(stored), selected)
-    if len(stored) == 1:
+    if session.get_conversation_info()["message_count"] == 1:
         await session.update_conversation_title(" ".join(message.split())[:24])
     response = ChatResponse(
         conversation_id=cid, current_agent=agent.name, messages=[], events=[],
-        context={} if mode == "text" else context.model_dump(),
+        context={} if mode == "text" or direct else context.model_dump(),
         agents=[] if mode == "text" else _build_agents_list(), raw_response="",
     )
 
@@ -333,25 +423,24 @@ async def handle_stream_chat(
             raise ConnectionError("WebSocket disconnected")
 
     await send({"type": "started", "agents": response.agents, "events": []})
-    result = Runner.run_streamed(agent, input=history, context=context)
-    try:
-        async for event in result.stream_events():
-            update = _stream_update(event, response)
-            if update:
-                await send(update)
-    except (asyncio.CancelledError, Exception):
-        # The SDK starts its own producer. Cancel that too on timeout, socket
-        # failure or explicit stop, even if we were blocked sending a delta.
-        result.cancel()
-        raise
-
-    if not response.messages:
-        raise RuntimeError("Empty assistant response")
+    if direct:
+        reply = await _record_turn(direct, response, context, send)
+    else:
+        history = [stored[-1]] if literal else with_memory(_conversation_input(stored), selected)
+        reply = await _model_turn(agent, history, context, response, send, write=write)
+    if reply:
+        response.messages.append(MessageResponse(content=reply, agent=response.current_agent))
+        await send({"type": "text_delta", "delta": reply})
     response.raw_response = "\n".join(item.content for item in response.messages)
     # Only trust calls that completed on the server, not a model's claim
     # that something was saved. No note body or tool arguments in receipts.
     response.write_receipts = list(context.write_receipts)
-    metadata = {"write_receipts": response.write_receipts}
+    response.record_links = list(context.record_links)
+    metadata = {"write_receipts": response.write_receipts, **privacy}
+    if response.record_links:
+        metadata["record_links"] = response.record_links
+    if response.record_action:
+        metadata["record_action"] = response.record_action
     if response.knowledge_status:
         metadata.update(response.model_dump(include={
             "citations", "knowledge_status", "medical_urgency", "medical_scope",

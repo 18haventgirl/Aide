@@ -1,10 +1,13 @@
 """Exercise admission, cancellation and transport authorization without a model."""
 
 import asyncio
+import json
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
+from agents import RunContextWrapper
+from agents.tool_context import ToolContext
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
@@ -12,7 +15,9 @@ from starlette.websockets import WebSocketDisconnect
 from api.websocket_api import CustomMessageHandler, _conversation_input, _friendly_ai_error, websocket_router
 from core.auth_core import get_current_user
 from core.web_socket_core import WebSocketMessage, MessageType
-from agent.personal_tools import _run, personal_function_tools
+from agent.agent_session import AgentSession
+from agent.personal_tools import _run, personal_finish, personal_function_tools, personal_preferences, personal_save
+from service.services.record_commands import requested_write
 
 
 def connection(cid):
@@ -38,6 +43,25 @@ class ConversationInputTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 _conversation_input(invalid)
 
+    def test_reopening_a_session_does_not_replay_private_records(self):
+        with patch("agent.agent_session.service_manager.get_service"):
+            session = AgentSession("fixture", 7, Mock())
+        session._message_cache = [
+            SimpleNamespace(sender_type=sender, content=value, extra_data=data)
+            for sender, value, data in [
+                ("human", "hello", None), ("ai", "ok", '{"write_receipts":[]}'),
+                ("human", "private note", '{"private_record":true}'),
+                ("ai", "saved", '{"private_record":true,"record_links":["test"]}'),
+                ("human", "invalid metadata", '{"private_record":'),
+                ("human", "new question", "{}"),
+            ]
+        ]
+        session._build_initial_state()
+        session._initialized = True
+        history = _conversation_input(session.get_state()["input_items"])
+        self.assertEqual([row["content"] for row in history], ["hello", "ok", "new question"])
+        self.assertEqual(len(session._message_cache), 6)
+
     def test_gateway_errors_are_actionable_without_echoing_sensitive_details(self):
         for code, fragment in [(401, "密钥"), (403, "权限"), (402, "额度"), (429, "频繁"),
                                (400, "模型名称"), (422, "模型名称"), (503, "繁忙"), (504, "超时")]:
@@ -50,6 +74,32 @@ class ConversationInputTests(unittest.TestCase):
 
 
 class AccountWriteReceiptTests(unittest.IsolatedAsyncioTestCase):
+    async def test_unrequested_sdk_writes_cannot_reach_storage(self):
+        note = {"kind": "note", "title": "title", "body": "body"}
+        cases = [
+            ("给我查一下之前保存的笔记", personal_save, note),
+            ("请写入笔记", personal_save, {**note, "kind": "todo"}),
+            ("保存一条笔记", personal_save, {**note, "item_id": 5}),
+            ("修改笔记 6", personal_save, {**note, "item_id": 5}),
+            ("我已经完成了哪些待办？", personal_finish, {"item_id": 5}),
+            ("待办 5 完成了吗？", personal_finish, {"item_id": 5}),
+            ("请完成待办 51", personal_finish, {"item_id": 5}),
+            ("保存一条笔记", personal_preferences, {"preferences_json": "{}"}),
+            ("不用更新我的偏好", personal_preferences, {"preferences_json": "{}"}),
+        ]
+        for instruction, tool, args in cases:
+            context = SimpleNamespace(user_id=7, write_receipts=[], record_links=[],
+                                      requested_write=requested_write(instruction), record_instruction=instruction)
+            raw = json.dumps(args)
+            runtime = ToolContext.from_agent_context(RunContextWrapper(context=context), tool_call_id="check",
+                                                     tool_name=tool.name, tool_arguments=raw)
+            with self.subTest(instruction=instruction), patch("agent.personal_tools.service_manager.get_service") as db:
+                outcome = json.loads(await tool.on_invoke_tool(runtime, raw))
+                self.assertFalse(outcome["success"])
+                self.assertIn(outcome["error"], ("operation_mismatch", "explicit_request_required"))
+                db.assert_not_called()
+                self.assertFalse(context.write_receipts or context.record_links)
+
     async def test_receipts_require_a_successful_owner_scoped_write(self):
         owner = SimpleNamespace(user_id=7, write_receipts=[])
         wrapper = SimpleNamespace(context=owner)

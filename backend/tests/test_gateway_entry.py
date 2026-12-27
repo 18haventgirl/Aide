@@ -58,6 +58,7 @@ class GatewayEntryTests(unittest.TestCase):
                 ("OPENAI_API_BASE_URL", ""), ("OPENAI_API_BASE_URL", "http://localhost:19101/v1"),
                 ("OPENAI_API_BASE_URL", "https://u:private-marker@invalid.test"),
                 ("OPENAI_API_BASE_URL", "https://example.test/v1?key=private-marker"),
+                ("AIDE_TOOL_PROTOCOL", "auto"), ("AIDE_TOOL_PROTOCOL", ""),
                 ("AIDE_TEXT_CHAT_MODEL", "bad name"), ("OPENAI_CHAT_MODEL", ""),
             ]:
                 with patch.dict(os.environ, {setting: value}):

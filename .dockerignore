@@ -33,6 +33,7 @@
 !backend/agent/mcp_connection.py
 !backend/agent/personal_assistant_manager.py
 !backend/agent/personal_tools.py
+!backend/agent/structured_tools.py
 !backend/mcp-serve/
 !backend/mcp-serve/__init__.py
 !backend/mcp-serve/mcp_server.py

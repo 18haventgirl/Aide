@@ -22,6 +22,15 @@ from service.models.conversation import Conversation
 from service.service_manager import service_manager
 
 
+def _private_message(message):
+    """Direct record operations are visible in history but never model input."""
+    try:
+        data = json.loads(getattr(message, "extra_data", None) or "{}")
+    except (ValueError, TypeError, RecursionError):
+        return True
+    return isinstance(data, dict) and data.get("private_record") is True
+
+
 class AgentSession:
     """
     智能体会话管理类
@@ -159,6 +168,8 @@ class AgentSession:
         # 转换消息格式
         input_items = []
         for msg in self._message_cache:
+            if _private_message(msg):
+                continue
             # 转换为main.py兼容的格式
             role = self._convert_sender_type_to_role(str(msg.sender_type))
             input_items.append({
@@ -296,6 +307,9 @@ class AgentSession:
             if len(self._message_cache) > self.max_messages:
                 self._message_cache = self._message_cache[-self.max_messages:]
             
+            if extra_data and extra_data.get("private_record") is True:
+                return True
+
             # 更新状态
             self._state["input_items"].append({
                 "content": str(content),

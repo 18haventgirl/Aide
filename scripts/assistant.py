@@ -24,6 +24,9 @@ from core.model_target import ModelTarget
 
 def options(parser: argparse.ArgumentParser):
     parser.add_argument("--endpoint", default=os.getenv("OPENAI_API_BASE_URL"))
+    parser.add_argument("--tool-protocol", choices=("native", "structured"),
+                        default=os.getenv("AIDE_TOOL_PROTOCOL", "native"),
+                        help="Use native function calls or explicitly enable validated JSON decisions")
     parser.add_argument("--model", default=os.getenv("OPENAI_CHAT_MODEL"))
     parser.add_argument("--text-model", default=os.getenv("AIDE_TEXT_CHAT_MODEL"),
                         help="Optional text-only model at the same endpoint, no tools or automatic failover")
@@ -75,9 +78,11 @@ def read_key(ask: bool) -> str:
 
 
 def configure(data: Path, target: ModelTarget, key: str, *, text_model: str = "", testing: bool = False,
-              static: Path | None = None):
+              static: Path | None = None, tool_protocol: str = "native"):
     """Configure before any Aide or provider imports that capture the environment."""
     target.describe()
+    if tool_protocol not in {"native", "structured"}:
+        raise ValueError("Invalid tool protocol")
     static = (static or ROOT / "ui/dist").resolve()
     if not (static / "index.html").is_file():
         raise ValueError("Provide a built UI with index.html before starting the chat profile.")
@@ -92,7 +97,7 @@ def configure(data: Path, target: ModelTarget, key: str, *, text_model: str = ""
         DB_TYPE="sqlite", DB_ECHO="false", SQLITE_PATH=str(data / "aide.sqlite"),
         AIDE_STATIC_DIR=str(static), AIDE_PUBLIC_ORIGIN="", AIDE_ENABLE_LOCAL_TEST_LOGIN="false",
         AIDE_ENABLE_AGENTS="true", AIDE_MODEL_ADAPTER="openai", AIDE_PARSER_MODE="local",
-        AIDE_TEXT_CHAT_MODEL=text_model,
+        AIDE_TEXT_CHAT_MODEL=text_model, AIDE_TOOL_PROTOCOL=tool_protocol,
         AIDE_EXTERNAL_MCP="false", AIDE_ENABLE_NOTE_EMBEDDINGS="false",
         MEDICAL_WARMUP="false", MEDICAL_USE_RERANKER="false", NOTES_LOCAL_SEARCH="false",
         NOTE_DENSE_SEARCH="false", CHROMA_CLIENT_MODE="local", CHROMA_PERSIST_DIR=str(data / "vectors"),
@@ -121,7 +126,8 @@ def main():
         text_model = text_model_from(args)
         if text_model:
             print(f"Text-only chat: {target.origin}  {text_model}", flush=True)
-        configure(args.data_dir, target, profile_key(args, target), text_model=text_model, static=args.static_dir)
+        configure(args.data_dir, target, profile_key(args, target), text_model=text_model,
+                  static=args.static_dir, tool_protocol=args.tool_protocol)
     except ValueError as exc:
         parser.error(str(exc))
 

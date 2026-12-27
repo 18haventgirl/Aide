@@ -8,6 +8,7 @@ services:
     environment:
       OPENAI_API_BASE_URL: "${AIDE_GATEWAY_URL:?Set the exact HTTPS gateway API base URL}"
       OPENAI_CHAT_MODEL: "${AIDE_TOOL_MODEL:?Set the tool-capable model}"
+      AIDE_TOOL_PROTOCOL: "${AIDE_TOOL_PROTOCOL:-native}"
       AIDE_TEXT_CHAT_MODEL: "${AIDE_TEXT_MODEL:?Set the text-only model}"
     secrets:
       - aide_model_key

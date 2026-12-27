@@ -3,6 +3,7 @@
 openai-agents==0.30.0
 fastmcp==4.2.11
 mcp==2.4.1
+jsonschema==4.26.0
 requests==2.34.2
 websockets==17.4
 httpx==0.29.0

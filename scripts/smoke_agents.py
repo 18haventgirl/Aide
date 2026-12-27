@@ -66,6 +66,9 @@ async def completion(request: Request):
     observed.append(tools)
     requests.append(payload["messages"])
     meta = {"model": payload["model"], "created": int(time.time()), "id": "chatcmpl-fixture"}
+    if ("fail-after-write" in str(payload["messages"]) and
+            "personal_save" in str(payload["messages"]) and payload["messages"][-1]["role"] == "tool"):
+        return JSONResponse({"error": {"message": "synthetic failure after write"}}, status_code=503)
     if payload["messages"][-1].get("content") == "trigger-upstream-error":
         return JSONResponse({"error": {"message": "private-test-marker", "type": "internal_error"}}, status_code=503)
     if not payload.get("stream"):
@@ -92,10 +95,13 @@ async def completion(request: Request):
 
         latest = payload["messages"][-1]
         instruction = payload["messages"][0].get("content", "")
-        if instruction.startswith(("你是个人计划助理", "你是写作助理")):
+        if instruction.startswith(("你是个人计划助理", "你是写作助理", "你是记录整理助理")):
             assert not tools and payload["model"] == "fixture-text"
             assert "不可选用的偏好" not in str(payload)
-            if instruction.startswith("你是个人计划助理") and "fixture-malformed-plan" in latest["content"]:
+            if instruction.startswith("你是记录整理助理"):
+                assert len(payload["messages"]) == 2 and set(json.loads(latest["content"])) == {"goal"}
+                reply = json.dumps({"title": "周会跟进", "body": "整理会议要点，确认下次彩排时间。"}, ensure_ascii=False)
+            elif instruction.startswith("你是个人计划助理") and "fixture-malformed-plan" in latest["content"]:
                 assert len(payload["messages"]) == 2, "No implicit memory in a new plan"
                 reply = '{"private-provider-marker":"unexpected",'
             elif instruction.startswith("你是个人计划助理"):
@@ -118,6 +124,11 @@ async def completion(request: Request):
             assert "先给出分享提纲" in str(payload["messages"][:-1])
             assert "不可选用的偏好" not in str(payload)
             yield chunk({"content": "已看见选中的偏好，建议从三个要点开始。"})
+            yield chunk({}, "stop")
+            yield "data: [DONE]\n\n"
+            return
+        if "unverified-write" in str(latest) and latest["role"] == "user":
+            yield chunk({"content": "模型错误地声称已保存笔记"})
             yield chunk({}, "stop")
             yield "data: [DONE]\n\n"
             return
@@ -154,6 +165,56 @@ async def until(ws, expected):
                 return message
             if message["type"] in {"error", "ai_error", "auth_error"}:
                 raise AssertionError("Unexpected WS event: " + message["type"])
+
+
+async def check_record_tools(ws, http, headers):
+    async def ask(message, session=None, mode="general"):
+        meta = {"mode": mode}
+        if session:
+            meta["conversation_id"] = session
+        await ws.send(json.dumps({"type": "chat", "content": message, "metadata": meta}))
+        event = await until(ws, lambda msg: msg["type"] == "ai_response" and msg["content"].get("type") == "completion")
+        return event["content"]["final_response"]
+
+    calls = len(requests)
+    first = await ask("帮我保存一条笔记，标题为「分享会」，内容是「direct-private-marker」，只保存一次。")
+    cid = first["conversation_id"]
+    assert first["write_receipts"] == ["note_saved"]
+    assert first["context"] == {} and "direct-private-marker" not in str(first["events"])
+    route = "/api/assistant/captures/"
+    assert (await http.get(route + first["record_links"][0], headers=headers)).json()["body"] == "direct-private-marker"
+    second = await ask("帮我新建一个待办：「准备分享」，明天下午三点前完成，优先级高。", cid)
+    assert second["write_receipts"] == ["todo_saved"]
+    saved = (await http.get(route + second["record_links"][0], headers=headers)).json()
+    assert saved["title"] == "准备分享" and saved["due_at"].endswith("T15:00:00") and saved["priority"] == "high"
+    found = await ask("查询包含「分享」的个人记录", cid)
+    assert found["write_receipts"] == [] and "2 条" in found["raw_response"]
+    assert found["record_action"] == {"kind": "search", "scope": "all", "phrase": "分享"}
+    assert "direct-private-marker" not in str(found)
+    assert any(e["content"] == "personal_search" for e in found["events"])
+    review = await ask("添加待办：明天下午整理材料", cid)
+    assert review["record_action"]["kind"] == "todo" and not review["write_receipts"]
+    assert len(requests) == calls, "Direct actions must never request a model"
+    after = await ask("继续之前的对话", cid, "text")
+    assert not after["events"] and len(requests) == calls + 1
+    assert len(requests[-1]) == 2 and "分享" not in str(requests[-1]), "Private turns leaked into model history"
+    history = (await http.get("/api/conversations/" + cid + "/messages", headers=headers)).json()["data"]
+    assert len(history) == 10 and sum(json.loads(m["extra_data"] or "{}").get("private_record") is True
+                                      for m in history) == 8
+    print("PASS  Direct note, Beijing todo, scoped search, ambiguity review and private history.")
+    await ws.send(json.dumps({"type": "chat", "content": "请调用笔记助手保存一条笔记 unverified-write"}))
+    event = await until(ws, lambda msg: msg["type"] == "ai_response" and msg["content"].get("type") == "text_delta")
+    assert "模型错误地声称" not in event["content"]["delta"]
+    event = await until(ws, lambda msg: msg["type"] == "ai_response" and msg["content"].get("type") == "completion")
+    preview = event["content"]["final_response"]
+    assert preview["record_action"]["kind"] == "note" and not preview["record_links"] and not preview["write_receipts"]
+    assert "模型错误地声称" not in str(preview)
+    print("PASS  Model-only claims cannot display a save, even transiently.")
+    recovered = await ask("save-fixture-note fail-after-write")
+    assert recovered["write_receipts"] == ["note_saved"] and len(recovered["record_links"]) == 1
+    assert "系统确认" in recovered["raw_response"]
+    assert (await http.get(route + recovered["record_links"][0], headers=headers)).status_code == 200
+    print("PASS  A 503 after a confirmed tool write preserves the receipt.")
 
 
 async def exercise(base, auth_service):
@@ -222,7 +283,11 @@ async def exercise(base, auth_service):
             stored = await http.get("/api/conversations/" + final["conversation_id"] + "/messages", headers=headers)
             stored.raise_for_status()
             saved = [json.loads(m["extra_data"]) for m in stored.json()["data"] if m.get("extra_data")]
-            assert saved == [{"write_receipts": ["note_saved"]}], "Only safe write receipts belong in history"
+            links = final["record_links"]
+            assert len(links) == 1 and len(links[0]) == 32
+            assert saved == [{"write_receipts": ["note_saved"], "record_links": links}]
+            linked = await http.get("/api/assistant/captures/" + links[0], headers=headers)
+            assert linked.json()["body"] == "owner-only-fixture"
             user_id = credentials["user_info"]["user_id"]
             notes = await http.get(f"/api/notes/{user_id}", headers=headers)
             notes.raise_for_status()
@@ -236,6 +301,7 @@ async def exercise(base, auth_service):
             assert plain["write_receipts"] == [] and plain["events"] == [] and plain["context"] == {}
             assert plain["agents"] == [] and "owner-only-fixture" not in str(requests[-1])
             print("PASS  Explicit text mode has no tools, handoffs, profile or write receipts.")
+            await check_record_tools(ws, http, headers)
             assert (await http.post("/api/auth/logout", headers=headers)).status_code == 200
             await ws.send(json.dumps({"type": "chat", "content": "revoked-session"}))
             await asyncio.wait_for(ws.wait_closed(), timeout=5)
@@ -279,7 +345,7 @@ async def browser_check(base, auth_service):
 async def run(tmp: Path, external: bool, browser: bool):
     async with serving(provider) as mock:
         os.environ.update(PYTHON_DOTENV_DISABLED="1", NODE_ENV="test", SQLITE_PATH=str(tmp / "agent.sqlite"),
-                          AIDE_ENABLE_AGENTS="true", AIDE_MODEL_ADAPTER="openai", AIDE_EXTERNAL_MCP=str(external).lower(), AIDE_PUBLIC_ORIGIN="",
+                          AIDE_ENABLE_AGENTS="true", AIDE_MODEL_ADAPTER="openai", AIDE_TOOL_PROTOCOL="native", AIDE_EXTERNAL_MCP=str(external).lower(), AIDE_PUBLIC_ORIGIN="",
                           AIDE_PARSER_MODE="provider", MEDICAL_PARSER_MODEL="fixture-parser",
                           MEDICAL_PARSER_BASE_URL=mock + "/v1", MEDICAL_PARSER_API_KEY="fixture-test-only",
                           AIDE_STATIC_DIR=os.getenv("AIDE_SMOKE_STATIC") or str(ROOT / "ui/dist"), MEDICAL_WARMUP="false", MEDICAL_USE_RERANKER="false",

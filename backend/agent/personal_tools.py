@@ -2,17 +2,23 @@
 
 import asyncio
 import json
+import re
 from datetime import datetime
 from typing import Any, Literal
+from uuid import uuid4
 
 from agents import RunContextWrapper, function_tool
 from service.service_manager import service_manager
+from service.services.assistant_service import AssistantService, todo_stamp
 from service.services.note_service import NoteService
+from service.services.record_commands import named_item, read_only_request
+from service.services.record_tools import Capture, capture
+from service.models.todo import Todo
 from service.services.preference_service import PreferenceService
 from service.services.todo_service import TodoService
 
 
-async def _run(ctx, operation, *, receipt: str | None = None):
+async def _run(ctx, operation, *, receipt: str | None = None, link: str | None = None):
     owner = getattr(ctx.context, "user_id", None)
     if not isinstance(owner, int) or owner < 1:
         return '{"success":false,"error":"no_owner"}'
@@ -20,8 +26,13 @@ async def _run(ctx, operation, *, receipt: str | None = None):
         result = await asyncio.to_thread(operation, owner)
         success = result is not None and result is not False
         receipts = getattr(ctx.context, "write_receipts", None)
+        links = getattr(ctx.context, "record_links", None)
         if success and receipt and isinstance(receipts, list):
-            receipts.append(receipt)
+            if link is None or not isinstance(links, list):
+                receipts.append(receipt)
+            elif link not in links:
+                links.append(link)
+                receipts.append(receipt)
         return json.dumps({"success": success, "data": result},
                           ensure_ascii=False, default=str)
     except (TypeError, ValueError):
@@ -69,35 +80,77 @@ async def personal_save(ctx: RunContextWrapper[Any], kind: Literal["note", "todo
     """Create a requested note or todo, or replace the title and body of an owned item by id.
     For a todo, due_at must be a local ISO datetime explicitly specified by the user.
     """
+    if getattr(ctx.context, "requested_write", None) != kind:
+        return '{"success":false,"error":"explicit_request_required"}'
+    instruction = ctx.context.record_instruction
+    editing = re.search(r"修改|更改|更新|替换|\b(?:update|edit|replace)\b", instruction, re.I)
+    if bool(editing) != (item_id is not None) or (editing and not named_item(instruction, kind, item_id)):
+        return '{"success":false,"error":"operation_mismatch"}'
+    if item_id is None:
+        # A second call with identical content in one SDK run must not duplicate a row.
+        # The turn id, owner and receipt are never supplied by a model.
+        key = getattr(ctx.context, "record_turn", None) or uuid4().hex
+
+        def create(owner):
+            request = Capture(kind=kind, title=title, body=body,
+                              priority=priority if kind == "todo" else None,
+                              due_at=(due_at or None) if kind == "todo" else None)
+            workspace = service_manager.get_service("personal_workspace", AssistantService)
+            row = capture(workspace, owner, key, request)
+            return {"kind": kind, "id": row["id"]}
+
+        return await _run(ctx, create, receipt=kind + "_saved", link=key)
+
     def save(owner):
         if not title.strip() or len(title) > 200 or len(body) > 10000:
             raise ValueError
         service = _service(kind)
         if kind == "note":
-            row = (service.create_note(owner, title, body) if item_id is None
-                   else service.update_note(item_id, title=title, content=body, owner_id=owner))
+            row = service.update_note(item_id, title=title, content=body, owner_id=owner)
         else:
             due = datetime.fromisoformat(due_at) if due_at else None
             if due and due.tzinfo:
                 from service.services.health_time import china_local_datetime
                 due = china_local_datetime(due)
-            row = (service.create_todo(owner, title, body, priority or "medium", due) if item_id is None
-                   else service.update_todo(item_id, title, body, priority, due, owner_id=owner))
+            row = service.update_todo(item_id, title, body, priority, due, owner_id=owner)
         return _summary(row)
     return await _run(ctx, save, receipt="note_saved" if kind == "note" else "todo_saved")
 
 
 @function_tool
 async def personal_finish(ctx: RunContextWrapper[Any], item_id: int) -> str:
-    """Mark one owned todo as complete when explicitly requested."""
-    return await _run(ctx, lambda owner: _service("todo").complete_todo(item_id, owner_id=owner),
-                      receipt="todo_completed")
+    """Complete a standalone task only if the user explicitly supplied its numeric id."""
+    instruction = getattr(ctx.context, "record_instruction", "")
+    if (read_only_request(instruction) or not named_item(instruction, "todo", item_id)
+            or not re.search(r"完成|做完|勾选|打勾|\b(?:finish|complete|done)\b", instruction, re.I)
+            or re.search(r"未完成|没完成|不要|不用|别|不必|无需|禁止|取消|撤销|已完成", instruction)):
+        return '{"success":false,"error":"explicit_request_required"}'
+
+    def finish(owner):
+        workspace = service_manager.get_service("personal_workspace", AssistantService)
+        with workspace.db.get_session() as db:
+            task = db.query(Todo).filter_by(user_id=owner, id=item_id, completed=False).one_or_none()
+            if not task:
+                return False
+            stamp = todo_stamp(task)
+        return workspace.complete_loose_task(owner, item_id, stamp)
+
+    return await _run(ctx, finish, receipt="todo_completed")
 
 
 @function_tool
 async def personal_preferences(ctx: RunContextWrapper[Any], category: str = "general",
                                preferences_json: str = "") -> str:
     """Read own preferences. Save a JSON object only on explicit request."""
+    instruction = getattr(ctx.context, "record_instruction", "")
+    if preferences_json and (
+        read_only_request(instruction) or getattr(ctx.context, "requested_write", None)
+        or not re.search(r"偏好|喜好|\bpreferences?\b", instruction, re.I)
+        or not re.search(r"保存|记住|设置|修改|更改|更新|\b(?:save|remember|set|update)\b", instruction, re.I)
+        or re.search(r"不要|不用|别|不必|无需|禁止|取消|撤销", instruction)
+    ):
+        return '{"success":false,"error":"explicit_request_required"}'
+
     def preferences(owner):
         if not 1 <= len(category) <= 50 or len(preferences_json) > 4000:
             raise ValueError
@@ -113,3 +166,29 @@ async def personal_preferences(ctx: RunContextWrapper[Any], category: str = "gen
 
 def personal_function_tools():
     return [personal_search, personal_save, personal_finish, personal_preferences]
+
+
+def literal_note_agent(agent, source: str):
+    """Offer only a single create operation to a request with its own title and body."""
+    @function_tool(name_override="personal_save")
+    async def save_literal(ctx: RunContextWrapper[Any], title: str, body: str) -> str:
+        """Save the note exactly as supplied in this message. Copy title and body without quotes."""
+        key = ctx.context.record_turn
+
+        def save(owner):
+            if not title.strip() or not body.strip() or title not in source or body not in source:
+                raise ValueError
+            request = Capture(kind="note", title=title, body=body)
+            workspace = service_manager.get_service("personal_workspace", AssistantService)
+            row = capture(workspace, owner, key, request)
+            return {"id": row["id"]}
+        return await _run(ctx, save, receipt="note_saved", link=key)
+
+    return agent.clone(
+        tools=[save_literal], handoffs=[], tool_use_behavior="stop_on_first_tool",
+        instructions=(
+            "你是笔记提取工具，唯一任务是调用一次 personal_save。"
+            "请逐字提取本条请求里的标题和正文，去掉引号、字段名和操作指令。"
+            "仅在缺少标题或正文时要求用户补充。无需写确认语，保存成功后由系统展示回执。"
+        ),
+    )
