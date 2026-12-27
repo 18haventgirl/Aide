@@ -9,7 +9,9 @@ import argparse
 from contextlib import closing
 import os
 from pathlib import Path
+import shutil
 import sqlite3
+import sys
 import tempfile
 
 from core.database_core.config import DatabaseConfig
@@ -74,13 +76,24 @@ def copy_database(source: Path, destination: Path, *, restore: bool = False):
             os.link(working, destination)
 
 
+def restore_stream(stream, destination: Path):
+    """Accept a trusted snapshot piped into an unprivileged container."""
+    if destination.exists() or destination.is_symlink():
+        raise FileExistsError("Destination already exists, choose a new file")
+    with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".aide-input-") as tmp:
+        source = Path(tmp) / "input.sqlite"
+        with source.open("xb") as handle:
+            shutil.copyfileobj(stream, handle, length=1024 * 1024)
+        copy_database(source, destination, restore=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("create").add_argument("path", type=Path, help="New snapshot file")
     commands.add_parser("verify").add_argument("path", type=Path, help="Existing snapshot")
     restore = commands.add_parser("restore")
-    restore.add_argument("path", type=Path, help="Trusted snapshot file")
+    restore.add_argument("path", type=Path, help="Trusted snapshot file or - for stdin")
     restore.add_argument("destination", type=Path, help="New, unused SQLite path")
     args = parser.parse_args()
     try:
@@ -90,7 +103,12 @@ def main():
                 parser.error("Use the database vendor's backup tools for non-SQLite storage")
             copy_database(Path(config.sqlite_path), args.path)
         elif args.action == "restore":
-            copy_database(args.path, args.destination, restore=True)
+            if args.path == Path("-"):
+                if sys.stdin.isatty():
+                    raise ValueError("Pipe a trusted snapshot or provide its path")
+                restore_stream(sys.stdin.buffer, args.destination)
+            else:
+                copy_database(args.path, args.destination, restore=True)
         else:
             verify(args.path)
     except (ValueError, OSError, sqlite3.Error) as error:

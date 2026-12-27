@@ -1,3 +1,4 @@
+from io import BytesIO
 import os
 from contextlib import closing
 from pathlib import Path
@@ -5,7 +6,7 @@ import sqlite3
 import tempfile
 import unittest
 
-from backup import copy_database, verify
+from backup import copy_database, restore_stream, verify
 from core.auth_core.auth import AuthService
 from core.database_core import DatabaseClient, DatabaseConfig
 from service.services.note_service import NoteService
@@ -67,6 +68,20 @@ class BackupTests(unittest.TestCase):
         with self.assertRaises(sqlite3.Error):
             copy_database(missing, self.restored, restore=True)
         self.assertFalse(self.restored.exists())
+
+    def test_streamed_restore_rejects_damaged_and_existing_files_and_removes_staging(self):
+        copy_database(self.live, self.snapshot)
+        content = self.snapshot.read_bytes()
+        with self.assertRaises(sqlite3.Error):
+            restore_stream(BytesIO(content[:120]), self.restored)
+        self.assertFalse(self.restored.exists())
+        restore_stream(BytesIO(content), self.restored)
+        verify(self.restored)
+        with self.assertRaises(FileExistsError):
+            restore_stream(BytesIO(content), self.restored)
+        self.assertFalse(list(self.live.parent.glob(".aide-*-*")))
+        db = self.open(self.restored)
+        self.assertIsNotNone(AuthService(db).login("archive-owner", self.password))
 
     def test_live_sessions_disqualify_raw_copy_from_restore(self):
         self.assertIsNotNone(self.auth.login("archive-owner", self.password))
