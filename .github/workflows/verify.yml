@@ -102,7 +102,7 @@ jobs:
           npm run check
           npm run eval:studio
           npm run build
-          npm run build:demo
+          npm run build:demo -- --check-snapshot
           npx --no-install playwright install --with-deps --only-shell chromium
           npm run test:demo
       - name: Install the source-allowlisted portable release in a clean directory
