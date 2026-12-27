@@ -1,0 +1,32 @@
+# A release image contains only the core server and build inputs. Keep the
+# local DB, environment, user documents, corpora and virtualenvs off the daemon.
+**
+!ui/
+!ui/package.json
+!ui/package-lock.json
+!ui/index.html
+!ui/tsconfig*.json
+!ui/*.config.*
+!ui/src/
+!ui/src/**
+!ui/public/
+!ui/public/ai-assistant.svg
+!backend/
+!backend/requirements-core.lock
+!backend/accounts.py
+!backend/main.py
+!backend/api/
+!backend/api/**/*.py
+!backend/core/
+!backend/core/**/*.py
+!backend/service/
+!backend/service/**/*.py
+!backend/medical_parser/
+!backend/medical_parser/**/*.py
+**/.env*
+**/__pycache__/
+**/*.db
+**/*.sqlite*
+**/*.pem
+**/*.key
+**/node_modules/

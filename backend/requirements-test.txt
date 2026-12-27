@@ -1,0 +1,2 @@
+# Core TestClient runner, no agent or OCR models.
+httpx2==2.18.2

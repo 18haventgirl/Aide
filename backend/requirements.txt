@@ -20,7 +20,7 @@ openai>=1.0.0
 # Offline medical BGE retrieval and reranking. See the pinned download scripts.
 torch==2.6.0
 transformers==4.49.0
-pypdf==6.1.1
+pypdf==7.4.2
 huggingface-hub==0.36.2
 # Add required dependencies for the newer version of ChromaDB
 #duckdb<0.10.4

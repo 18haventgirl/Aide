@@ -1,0 +1,6 @@
+# Overlay for a TLS-terminating proxy on the host. Only the loopback port is published.
+services:
+  aide:
+    environment:
+      NODE_ENV: production
+      AIDE_PUBLIC_ORIGIN: "${AIDE_PUBLIC_ORIGIN:?Set the exact https origin without a path}"
