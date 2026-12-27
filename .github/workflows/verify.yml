@@ -163,6 +163,8 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
+      - name: Isolated Windows account key storage and rotation
+        run: python backend/tests/test_windows_key.py
       - name: Install from source and run both launchers
         run: |
           & .\start.bat setup

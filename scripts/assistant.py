@@ -27,7 +27,9 @@ def options(parser: argparse.ArgumentParser):
     parser.add_argument("--model", default=os.getenv("OPENAI_CHAT_MODEL"))
     parser.add_argument("--text-model", default=os.getenv("AIDE_TEXT_CHAT_MODEL"),
                         help="Optional text-only model at the same endpoint, no tools or automatic failover")
-    parser.add_argument("--ask-key", action="store_true", help="Prompt without echo instead of reading OPENAI_API_KEY")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--ask-key", action="store_true", help="Prompt without echo instead of reading OPENAI_API_KEY")
+    source.add_argument("--stored-key", action="store_true", help="Use the current Windows account key for this endpoint")
 
 
 def target_from(args: argparse.Namespace) -> ModelTarget:
@@ -47,6 +49,13 @@ def text_model_from(args: argparse.Namespace) -> str:
     if not args.text_model:
         return ""
     return target_from(argparse.Namespace(endpoint=args.endpoint, model=args.text_model)).model
+
+
+def profile_key(args, target: ModelTarget) -> str:
+    if args.stored_key:
+        from windows_key import load_key
+        return load_key(target.base_url)
+    return read_key(args.ask_key)
 
 
 def read_key(ask: bool) -> str:
@@ -112,7 +121,7 @@ def main():
         text_model = text_model_from(args)
         if text_model:
             print(f"Text-only chat: {target.origin}  {text_model}", flush=True)
-        configure(args.data_dir, target, read_key(args.ask_key), text_model=text_model, static=args.static_dir)
+        configure(args.data_dir, target, profile_key(args, target), text_model=text_model, static=args.static_dir)
     except ValueError as exc:
         parser.error(str(exc))
 
