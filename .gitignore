@@ -180,6 +180,7 @@ $RECYCLE.BIN/
 .venv-ci/
 .playwright-cli/
 output/playwright/
+output/Aide-demo.html
 *.sqlite-*
 *.db-*
 

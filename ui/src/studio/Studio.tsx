@@ -1,7 +1,7 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, Check, CircleAlert, FilePlus2, FolderOpen, Plus, RefreshCw, ScanLine, Sparkles, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { apiClient } from '../services/apiService';
+import type { AccountTools } from './account';
 import { chinaToday } from '../lib/health-records';
 import sample from './demo.json';
 import { allCitations, citationKey, day, type Citation, type EvidenceRecord, type Snapshot } from './model';
@@ -13,13 +13,12 @@ import { ImportSample, Modal, Reader } from './Reader';
 import { Timeline } from './Timeline';
 import { Trend } from './Trend';
 
-const HealthRecordFormDialog = lazy(() => import('../components/health-record-dialogs').then(m => ({ default: m.HealthRecordFormDialog })));
 const demoData = sample as Snapshot;
 const none: EvidenceRecord[] = [];
 const titles = { overview: '健康概览', compare: '就诊对比', brief: '复诊清单' };
 export type StudioView = keyof typeof titles;
 export interface StudioProps {
-  demo: boolean;
+  account?: AccountTools;
   userId?: number;
   view: StudioView | null;
   navigate: (view: StudioView | 'medical-parser') => void;
@@ -27,7 +26,8 @@ export interface StudioProps {
   reset: number;
 }
 
-export function Studio({ demo, userId, view, navigate, count, reset }: StudioProps) {
+export function Studio({ account, userId, view, navigate, count, reset }: StudioProps) {
+  const demo = !account;
   const [snapshot, setSnapshot] = useState<Snapshot | undefined>(demo ? demoData : undefined);
   const [retry, refresh] = useState(0);
   const [loading, setLoading] = useState(!demo);
@@ -60,19 +60,17 @@ export function Studio({ demo, userId, view, navigate, count, reset }: StudioPro
     };
   }, [demo, visible]);
   useEffect(() => {
-    if (demo || !visible) return;
+    if (!account || !visible) return;
     const controller = new AbortController();
     setLoading(true);
     setFailure(false);
-    apiClient.get<{ data: Snapshot }>('/api/evidence', { signal: controller.signal }).then(({ data }) => {
-      if (controller.signal.aborted) return;
-      if (data.data.schema !== 'aide.evidence.v1' || !Array.isArray(data.data.records)) throw new Error('Unexpected snapshot');
-      setSnapshot(data.data);
+    account.load(controller.signal).then(data => {
+      if (!controller.signal.aborted) setSnapshot(data);
     }).catch(() => {
       if (!controller.signal.aborted) setFailure(true);
     }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [demo, userId, visible, retry]);
+  }, [account, userId, visible, retry]);
   useEffect(() => {
     if (!snapshot || loading || failure) return;
     if (items.length !== pins.length) {
@@ -169,10 +167,10 @@ export function Studio({ demo, userId, view, navigate, count, reset }: StudioPro
               setPins(next);
             }} />}
     </div>
-    {current && valid && <Reader key={citationKey(current)} initial={current} sources={snapshot?.sources} close={() => inspect(undefined)}
+    {current && valid && <Reader key={citationKey(current)} initial={current} sources={snapshot?.sources} getDocument={account?.document} close={() => inspect(undefined)}
       pins={pins} toggle={toggle} showBrief={() => { inspect(undefined); navigate('brief'); }} />}
-    {manual && userId && !demo && <Suspense fallback={<div role="status">载入中…</div>}>
-      <HealthRecordFormDialog userId={userId} selectedDate={chinaToday()} initialType={manual} onClose={() => setManual(undefined)}
+    {manual && userId && account && <Suspense fallback={<div role="status">载入中…</div>}>
+      <account.Editor userId={userId} selectedDate={chinaToday()} initialType={manual} onClose={() => setManual(undefined)}
         onSaved={() => { setManual(undefined); refresh(n => n + 1); setNotice('记录已保存。'); }} />
     </Suspense>}
     {demo && preview && snapshot?.preview && <ImportSample preview={snapshot.preview} close={() => showPreview(false)} save={addSample} />}

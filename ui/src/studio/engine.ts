@@ -1,12 +1,22 @@
 import type { EvidenceRecord } from './model.ts';
 import { createIndex, type Answer, type SearchRequest, type SearchResponse } from './search.ts';
 
+declare const __AIDE_INLINE_WORKER__: string;
+
+function createWorker() {
+  if (typeof __AIDE_INLINE_WORKER__ === 'string') {
+    const url = URL.createObjectURL(new Blob([__AIDE_INLINE_WORKER__], { type: 'text/javascript' }));
+    try { return new Worker(url); } finally { URL.revokeObjectURL(url); }
+  }
+  return new Worker(new URL('./search.worker.ts', import.meta.url), { type: 'module' });
+}
+
 export interface SearchEngine { search: (question: string) => void; close: () => void }
 
 // One immutable snapshot per worker. Replacing the owner or snapshot retires
 // it. A reply queued before termination must not repaint the new workspace.
 export function openEngine(records: EvidenceRecord[], today: string, receive: (answer: Answer, threaded: boolean) => void,
-  create = () => new Worker(new URL('./search.worker.ts', import.meta.url), { type: 'module' })): SearchEngine {
+  create = createWorker): SearchEngine {
   let worker: Worker | undefined;
   let fallback: ReturnType<typeof createIndex> | undefined;
   let closed = false;

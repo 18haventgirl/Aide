@@ -35,11 +35,11 @@ function SampleArt() {
 }
 
 interface Props {
-  children: React.ReactNode; width: number; page: Page; select: (page: Page) => void;
-  total: number; demo: boolean; username?: string; agents: boolean; logout: () => void; reset: () => void;
+  children?: React.ReactNode; standalone?: boolean; width: number; page: Page; select: (page: Page) => void;
+  total: number; demo: boolean; username?: string; agents: boolean; logout?: () => void; reset: () => void;
 }
 
-export function Navigation({ children, width, page, select, total, demo, username, agents, logout, reset }: Props) {
+export function Navigation({ children, width, page, select, total, demo, username, agents, logout, reset, standalone }: Props) {
   const [menu, show] = useState(false);
   const [help, explain] = useState(false);
   const choose = (next: Page) => { select(next); show(false); };
@@ -59,7 +59,9 @@ export function Navigation({ children, width, page, select, total, demo, usernam
     </div>}
     <button onClick={() => { show(false); explain(true); }}><Info size={18} />使用说明</button>
     {!demo && <Link className="a-nav-link" to="/demo"><LayoutGrid size={18} />体验示例</Link>}
-    {demo ? <Link to={username ? '/workspace' : '/login'} className="a-login">
+    {standalone ? <a className="a-login" href="https://github.com/18haventgirl/Aide/tree/feature/aide-evidence-studio"
+      target="_blank" rel="noreferrer noopener">代码与部署说明<ArrowRight size={16} /></a>
+      : demo ? <Link to={username ? '/workspace' : '/login'} className="a-login">
       {username ? '返回个人空间' : '登录个人空间'}<ArrowRight size={16} /></Link>
       : <div className="a-profile"><b>{username?.slice(0, 1).toUpperCase()}</b><span>{username}</span>
         <button className="a-icon" aria-label="退出登录" onClick={logout}><LogOut size={17} /></button>
@@ -83,7 +85,7 @@ export function Navigation({ children, width, page, select, total, demo, usernam
     {help && <Modal title="使用说明" close={() => explain(false)}>
       <div className="a-guide">
         <h3>1 整理记录</h3>
-        <p>{demo ? '通过“导入示例病历”体验核对流程。登录个人空间后可导入自己的文档，并手动记录测量、症状与用药。' : '在健康概览中记一笔或导入病历。解析后先核对原文，确认后才会加入档案。更正记录可前往“我的记录”。'}</p>
+        <p>{standalone ? '这是离线演示。使用“导入示例病历”核对虚构数据，刷新后恢复。请勿填写真实个人信息。' : demo ? '通过“导入示例病历”体验核对流程。登录个人空间后可导入自己的文档，并手动记录测量、症状与用药。' : '在健康概览中记一笔或导入病历。解析后先核对原文，确认后才会加入档案。更正记录可前往“我的记录”。'}</p>
         <h3>2 查找出处</h3>
         <p>在“问问档案”输入关键词、日期或问题。点击结果或趋势图上的测量点，可核对原文、人工更正或个人记录。就诊对比只展示文字上的不同。</p>
         <h3>3 准备复诊</h3>

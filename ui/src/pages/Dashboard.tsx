@@ -3,6 +3,7 @@ import { useAppDispatch, useAppSelector } from "../store/hooks";
 import { logout } from "../store/slices/authSlice";
 import { lazy, Suspense } from 'react';
 import { Studio } from '../studio/Studio';
+import { accountTools } from '../studio/account';
 import { Navigation, type Page, type Capabilities } from '../studio/Navigation';
 import ErrorBoundary from "../components/ErrorBoundary";
 import type { Agent, AgentEvent, GuardrailCheck, Message } from "../lib/types";
@@ -367,7 +368,7 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
           onKeyDown={handleSidebarKeyDown} className="a-resize" />
       </Navigation>
       <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <Studio demo={demo} userId={demo ? undefined : Number(user?.user_id)} view={active}
+        <Studio account={demo ? undefined : accountTools} userId={demo ? undefined : Number(user?.user_id)} view={active}
           navigate={selectWorkspace} count={setTotal} reset={reset} />
         {!demo && user && <Suspense fallback={<p className="a-status" role="status">正在加载工具…</p>}>
           {chatEnabled && <div className={`${workspace === 'chat' ? 'flex' : 'hidden'} min-h-0 flex-1 flex-col`}>

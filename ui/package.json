@@ -20,7 +20,9 @@
     "check": "npm run lint && npm run typecheck && npm run test:frontend && npm run test:health && npm run test:studio",
     "test:studio": "node --test tests/studio.test.mjs",
     "eval:studio": "node eval/evaluate.mjs",
-    "test:e2e": "node e2e/studio.mjs"
+    "test:e2e": "node e2e/studio.mjs",
+    "build:demo": "node scripts/build-demo.mjs",
+    "test:demo": "node e2e/standalone.mjs"
   },
   "dependencies": {
     "@radix-ui/react-scroll-area": "^1.2.9",

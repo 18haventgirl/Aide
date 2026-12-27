@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { BookmarkCheck, BookmarkPlus, Check, FileText, ListChecks, X } from 'lucide-react';
-import { medicalDocumentAPI, type SourceLine } from '../services/medicalDocumentAPI';
+import type { AccountTools } from './account';
+import type { SourceLine } from '../services/medicalDocumentAPI';
 import { citationKey, day, displayFact, fullDate, labels, provenance, recordTitle,
   type Citation, type EvidenceRecord, type Fact, type Snapshot } from './model';
 
@@ -47,8 +48,8 @@ function Lines({ lines, fact }: { lines: SourceLine[]; fact: Fact }) {
   </section>;
 }
 
-export function Reader({ initial, sources, close, pins, toggle, showBrief }: {
-  initial: Citation; sources?: Snapshot['sources']; close: () => void; pins: string[];
+export function Reader({ initial, sources, getDocument, close, pins, toggle, showBrief }: {
+  initial: Citation; sources?: Snapshot['sources']; getDocument?: AccountTools['document']; close: () => void; pins: string[];
   toggle: (item: Citation) => void; showBrief: () => void;
 }) {
   const { record } = initial;
@@ -60,14 +61,14 @@ export function Reader({ initial, sources, close, pins, toggle, showBrief }: {
   const date = fullDate(record.at) + (record.precision === 'minute' ? ` ${record.at.slice(11, 16)}` :
     record.precision === 'unknown' ? ' · 按记录时间' : '');
   useEffect(() => {
-    if (!record.document || sources) return;
+    if (!record.document || sources || !getDocument) return;
     let active = true;
-    medicalDocumentAPI.get(record.document).then(document => {
+    getDocument(record.document).then(document => {
       if (active && document.health_record_id === record.id) setLines(document.result.source_lines);
       else if (active) setError(true);
     }).catch(() => { if (active) setError(true); });
     return () => { active = false; };
-  }, [sources, record, attempt]);
+  }, [getDocument, sources, record, attempt]);
 
   return <Modal title={recordTitle(record)} subtitle={`${date} · ${labels[record.type]} · 版本 ${record.revision}`} close={close}
     wide={!!record.document} footer={<>
