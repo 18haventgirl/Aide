@@ -1,0 +1,90 @@
+"""Authenticated personal workspace. No operation accepts a user id or an arbitrary tool name."""
+
+import asyncio
+from typing import Literal
+
+from fastapi import APIRouter, Path, Query
+
+from core.auth_core import CurrentUser
+from service.service_manager import service_manager
+from service.services.assistant_generation import Compose, generate
+from service.services.assistant_schedule import (
+    Action, AssistantProblem, Input, Key, MemoryInput, PlanInput, Reflow,
+    SavePlan, Stamp, Version,
+)
+from service.services.assistant_service import AssistantService
+
+assistant_router = APIRouter(prefix="/assistant", tags=["个人助理"])
+_generating: set[int] = set()
+
+
+def service() -> AssistantService:
+    return service_manager.get_service("personal_workspace", AssistantService)
+
+
+@assistant_router.get("")
+def home(user=CurrentUser):
+    return service().workspace(int(user["user_id"]))
+
+
+@assistant_router.post("/memories")
+def remember(payload: MemoryInput, user=CurrentUser):
+    return service().remember(int(user["user_id"]), payload)
+
+
+@assistant_router.put("/memories/{key}")
+def revise(key: Key, payload: MemoryInput, user=CurrentUser):
+    return service().remember(int(user["user_id"]), payload, key)
+
+
+@assistant_router.delete("/memories/{key}")
+def forget(key: Key, version: int = Query(ge=1), user=CurrentUser):
+    return service().forget(int(user["user_id"]), key, version)
+
+
+@assistant_router.post("/compose")
+async def compose(payload: Compose, user=CurrentUser):
+    owner = int(user["user_id"])
+    if owner in _generating or len(_generating) >= 6:
+        raise AssistantProblem("正在起草，请等本次结束再尝试。", 429)
+    _generating.add(owner)
+    try:
+        memories = await asyncio.to_thread(service().resolve, owner, payload.memories)
+        return await generate(payload, memories)
+    finally:
+        _generating.discard(owner)
+
+
+@assistant_router.post("/preview")
+def preview(payload: PlanInput, user=CurrentUser):
+    return service().preview(int(user["user_id"]), payload)
+
+
+@assistant_router.put("/plans/{key}")
+def save(key: Key, payload: SavePlan, user=CurrentUser):
+    return service().save(int(user["user_id"]), key, payload)
+
+
+@assistant_router.post("/plans/{key}/reschedule")
+def reschedule(key: Key, payload: Reflow, user=CurrentUser):
+    return service().move(int(user["user_id"]), key, payload)
+
+
+@assistant_router.post("/plans/{key}/steps/{position}")
+def act(key: Key, payload: Action, position: int = Path(ge=0, le=9), user=CurrentUser):
+    return service().execute(int(user["user_id"]), key, position, payload)
+
+
+@assistant_router.post("/plans/{key}/{operation}")
+def manage(key: Key, operation: Literal["snooze", "resume", "delete", "undo"], payload: Version,
+           user=CurrentUser):
+    return service().manage(int(user["user_id"]), key, payload, operation)
+
+
+class CompleteTask(Input):
+    task_stamp: Stamp
+
+
+@assistant_router.post("/tasks/{task_id}/complete")
+def complete(task_id: int, payload: CompleteTask, user=CurrentUser):
+    return service().complete_loose_task(int(user["user_id"]), task_id, payload.task_stamp)

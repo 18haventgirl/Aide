@@ -224,6 +224,9 @@ class TodoService:
                 todo = query.first()
                 
                 if todo:
+                    # Prevent a later SQLite row with a recycled id from reattaching.
+                    from service.models.assistant import PlanStep
+                    session.query(PlanStep).filter_by(todo_id=todo.id).update({"todo_id": None})
                     session.delete(todo)
                     session.commit()
                     return True

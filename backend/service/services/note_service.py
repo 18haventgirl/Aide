@@ -342,6 +342,10 @@ class NoteService:
                         self._delete_from_vector_db(note.id, note.user_id)
                     
                     # 再从关系数据库中删除
+                    from service.models.assistant import PlanStep
+                    from service.models.todo import Todo
+                    session.query(PlanStep).filter_by(note_id=note.id).update({"note_id": None})
+                    session.query(Todo).filter_by(note_id=note.id, user_id=note.user_id).update({"note_id": None})
                     session.delete(note)
                     session.commit()
                     return True

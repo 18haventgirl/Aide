@@ -18,6 +18,8 @@ from core.auth_core.middleware import production, trusted_origin
 from api import (admin_router, auth_router, conversation_router, health_record_router,
                  medical_document_router, note_router, system_router, todo_router)
 from api.evidence_api import evidence_router
+from api.assistant_api import assistant_router
+from service.services.assistant_schedule import AssistantProblem
 from service.service_manager import service_manager
 
 logger = logging.getLogger("aide")
@@ -67,6 +69,11 @@ app = FastAPI(title="Aide", version="2.0.0", lifespan=lifespan,
               openapi_url=None if production() else "/openapi.json")
 
 
+@app.exception_handler(AssistantProblem)
+async def assistant_problem(request, exc):
+    return JSONResponse({"detail": str(exc)}, status_code=exc.status)
+
+
 @app.exception_handler(RequestValidationError)
 async def invalid_request(request, exc):
     # Validation exceptions can contain passwords and the complete uploaded text.
@@ -104,7 +111,7 @@ async def web_policy(request: Request, call_next):
     return response
 
 
-for router in (system_router, auth_router, admin_router, conversation_router, note_router,
+for router in (assistant_router, system_router, auth_router, admin_router, conversation_router, note_router,
                todo_router, health_record_router, medical_document_router, evidence_router):
     app.include_router(router, prefix="/api")
 

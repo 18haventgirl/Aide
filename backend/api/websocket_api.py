@@ -12,7 +12,10 @@ from datetime import datetime
 from uuid import uuid4
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter, ValidationError
+from service.services.assistant_schedule import AssistantProblem, MemoryRef
+from service.services.assistant_generation import with_memory
+from service.services.assistant_service import AssistantService
 
 # 导入认证核心模块
 from core.auth_core import AdminUser, auth_service
@@ -280,9 +283,16 @@ def _conversation_input(items: list[dict]) -> list[dict]:
 async def handle_stream_chat(
     user_id: str, message: str, connection_id: str, authenticated_user: Optional[Dict[str, Any]] = None,
     conversation_id: Optional[str] = None, mode: Optional[str] = None,
+    memory_refs: list[MemoryRef] | None = None,
 ) -> None:
     """One owner task drives the SDK, socket backpressure and ordered persistence."""
     await ensure_services_initialized()
+    selected = []
+    if memory_refs:
+        if mode != "text":
+            raise AssistantProblem("记忆只用于纯对话和起草。")
+        workspace = service_manager.get_service("personal_workspace", AssistantService)
+        selected = await asyncio.to_thread(workspace.resolve, int(user_id), memory_refs)
     manager = get_session_manager_for_user(int(user_id))
     context = initialize_context(int(user_id)).model_copy(deep=True)
     if mode == "text":
@@ -305,7 +315,7 @@ async def handle_stream_chat(
     # save_message maintains the window. Never overwrite it with just the most
     # recent pair or append the answer twice via save_state.
     stored = session.get_state()["input_items"]
-    history = _conversation_input(stored)
+    history = with_memory(_conversation_input(stored), selected)
     if len(stored) == 1:
         await session.update_conversation_title(" ".join(message.split())[:24])
     response = ChatResponse(
@@ -356,6 +366,9 @@ async def handle_stream_chat(
     await send({"type": "completion", "final_response": response.model_dump(), "message": "对话完成"})
 
 
+_memory_list = TypeAdapter(list[MemoryRef])
+
+
 class CustomMessageHandler(WebSocketMessageHandler):
     """自定义消息处理器，支持流式输出和并行处理"""
     
@@ -383,6 +396,12 @@ class CustomMessageHandler(WebSocketMessageHandler):
         mode = message.metadata.get("mode")
         if mode not in (None, "general", "medical", "text") or (mode == "text" and not text_chat_target()):
             return await self._error(connection_id, "当前对话模式不可用，请刷新页面后重新选择。")
+        try:
+            refs = _memory_list.validate_python(message.metadata.get("memories", []))
+        except ValidationError:
+            return await self._error(connection_id, "记忆选择无效，请刷新后重试。")
+        if len(refs) > 4 or (refs and mode != "text"):
+            return await self._error(connection_id, "只有纯对话可带入最多四条记忆。")
         cid = message.metadata.get("conversation_id")
         if cid is not None and (not isinstance(cid, str) or len(cid) > 64):
             return await self._error(connection_id, "会话标识无效")
@@ -396,7 +415,7 @@ class CustomMessageHandler(WebSocketMessageHandler):
             return await self._error(connection_id, "已有任务运行中，请稍后重试。")
         self._stats["admitted"] += 1
         task = asyncio.create_task(self._run(
-            owner, content, connection_id, authenticated_user, cid, mode))
+            owner, content, connection_id, authenticated_user, cid, mode, refs))
         self._running[owner] = (connection_id, task)
         task.add_done_callback(lambda done: self._release(owner, done))
 
@@ -406,10 +425,12 @@ class CustomMessageHandler(WebSocketMessageHandler):
         if not task.cancelled() and task.exception():
             logger.warning("Chat task failed (%s)", type(task.exception()).__name__)
 
-    async def _run(self, owner, text, connection_id, user, conversation_id, mode):
+    async def _run(self, owner, text, connection_id, user, conversation_id, mode, refs):
         try:
             async with asyncio.timeout(self.timeout):
-                await handle_stream_chat(owner, text, connection_id, user, conversation_id, mode)
+                await handle_stream_chat(owner, text, connection_id, user, conversation_id, mode, refs)
+        except AssistantProblem as error:
+            await self._error(connection_id, str(error))
         except TimeoutError:
             self._stats["timeouts"] += 1
             await self._error(connection_id, "处理超时，本轮已停止。")

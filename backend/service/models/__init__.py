@@ -6,6 +6,7 @@
 
 from .user_preference import UserPreference
 from .account import Account, LoginSession
+from .assistant import Memory, ActionPlan, PlanStep, PlanEvent
 from .note import Note
 from .todo import Todo
 from .conversation import Conversation
@@ -16,6 +17,7 @@ from .health_record_receipt import HealthRecordReceipt
 from .health_record_revision import HealthRecordVersion, HealthRecordRevision
 
 __all__ = [
+    'Memory', 'ActionPlan', 'PlanStep', 'PlanEvent',
     'UserPreference',
     'Account',
     'LoginSession',
