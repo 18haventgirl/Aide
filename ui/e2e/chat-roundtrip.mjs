@@ -29,6 +29,10 @@ try {
   await button('登录').click();
   await button('智能对话').click();
   const input = page.getByRole('textbox', {name:'聊天消息'});
+  if (process.env.AIDE_SMOKE_TEXT_MODE === 'yes') {
+    assert.equal(await button('纯对话').getAttribute('aria-pressed'), 'true');
+    assert.equal(await button('工具助手').getAttribute('aria-pressed'), 'false');
+  }
   await input.fill('本轮是合成数据的连通性检查。请只回复“' + marker + '”，不要添加其他文字，不要调用工具。');
   await button('发送消息').click();
   const response = page.locator('.msg-enter .msg-ai');

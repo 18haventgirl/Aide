@@ -9,7 +9,7 @@ export type Page = StudioView | 'chat' | 'medical-parser' | 'personal' | 'agents
 export interface ModelTarget { origin: string; model: string; revision: string }
 export type Capabilities = {
   agents: boolean; parser: 'local' | 'provider'; ocr: boolean;
-  parserTarget?: ModelTarget; chatTarget?: ModelTarget;
+  parserTarget?: ModelTarget; chatTarget?: ModelTarget; textChatTarget?: ModelTarget;
 };
 
 const core = [

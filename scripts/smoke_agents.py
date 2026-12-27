@@ -57,6 +57,9 @@ async def completion(request: Request):
     payload = await request.json()
     tools = [tool["function"]["name"] for tool in payload.get("tools", [])]
     assert "fixture-owner" not in str(payload["messages"]), "Identity leaked to provider"
+    if payload.get("model") == "fixture-text":
+        assert not tools and "tool_choice" not in payload
+        assert "transfer_to" not in str(payload["messages"][0])
     observed.append(tools)
     requests.append(payload["messages"])
     meta = {"model": payload["model"], "created": int(time.time()), "id": "chatcmpl-fixture"}
@@ -124,10 +127,14 @@ async def exercise(base, auth_service):
     user, password = "fixture-owner", secrets.token_urlsafe()
     auth_service.create_account(user, password)
     async with httpx.AsyncClient(base_url=base, trust_env=False) as http:
+        assert "textChatTarget" not in (await http.get("/api/capabilities")).json()
         session = await http.post("/api/auth/login", json={"username": user, "password": password})
         session.raise_for_status()
         credentials = session.json()["data"]
         headers = {"Authorization": "Bearer " + credentials["access_token"]}
+        caps = (await http.get("/api/capabilities", headers=headers)).json()
+        assert caps["textChatTarget"]["origin"] == caps["chatTarget"]["origin"]
+        assert caps["textChatTarget"]["model"] == "fixture-text"
         url = base.replace("http://", "ws://") + "/ws"
         async with connect(url, additional_headers=headers, origin=base, proxy=None, open_timeout=30) as ws:
             await until(ws, lambda event: event["type"] == "connect")
@@ -188,6 +195,14 @@ async def exercise(base, auth_service):
             notes.raise_for_status()
             assert "owner-only-fixture" in notes.text, "Personal tool did not persist the note"
             print("PASS  Medical scope result, agent handoff and owner-bound private write.")
+            await ws.send(json.dumps({"type": "chat", "content": "text-only-test",
+                                      "metadata": {"mode": "text", "model": "untrusted-model"}}))
+            result = await until(ws, lambda msg: msg["type"] == "ai_response" and msg["content"].get("type") == "completion")
+            plain = result["content"]["final_response"]
+            assert plain["current_agent"] == "Conversation Agent" and observed[-1] == []
+            assert plain["write_receipts"] == [] and plain["events"] == [] and plain["context"] == {}
+            assert plain["agents"] == [] and "owner-only-fixture" not in str(requests[-1])
+            print("PASS  Explicit text mode has no tools, handoffs, profile or write receipts.")
             assert (await http.post("/api/auth/logout", headers=headers)).status_code == 200
             await ws.send(json.dumps({"type": "chat", "content": "revoked-session"}))
             await asyncio.wait_for(ws.wait_closed(), timeout=5)
@@ -206,7 +221,8 @@ async def browser_roundtrip(base, auth_service, marker):
     }
     env = {name: value for name, value in os.environ.items() if name.upper() in allowed}
     env.update(AIDE_SMOKE_USERNAME=username, AIDE_SMOKE_PASSWORD=password,
-               AIDE_SMOKE_MARKER=marker, AIDE_SMOKE_BASE_URL=base)
+               AIDE_SMOKE_MARKER=marker, AIDE_SMOKE_BASE_URL=base,
+               AIDE_SMOKE_TEXT_MODE="yes" if os.getenv("AIDE_TEXT_CHAT_MODEL") else "no")
     await asyncio.to_thread(subprocess.run, ["node", "e2e/chat-roundtrip.mjs"], cwd=ROOT / "ui",
                             env=env, check=True, timeout=185)
 
@@ -233,6 +249,7 @@ async def run(tmp: Path, external: bool, browser: bool):
                           AIDE_STATIC_DIR=str(ROOT / "ui/dist"), MEDICAL_WARMUP="false", MEDICAL_USE_RERANKER="false",
                           CHROMA_PERSIST_DIR=str(tmp / "vectors"), CHROMA_CLIENT_MODE="local",
                           NOTES_LOCAL_SEARCH="false", AIDE_ENABLE_NOTE_EMBEDDINGS="false",
+                          AIDE_TEXT_CHAT_MODEL="fixture-text",
                           OPENAI_API_KEY="synthetic-loopback-only", OPENAI_CHAT_MODEL="openai/gpt-4o-mini",
                           OPENAI_API_BASE_URL=mock + "/v1", OPENAI_BASE_URL=mock + "/v1", DB_TYPE="sqlite",
                           OPENAI_AGENTS_DISABLE_TRACING="1", LITELLM_LOCAL_MODEL_COST_MAP="True",

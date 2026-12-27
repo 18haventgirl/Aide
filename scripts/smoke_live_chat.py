@@ -21,7 +21,7 @@ from unittest.mock import patch
 import httpx
 from websockets.asyncio.client import connect
 
-from assistant import BACKEND, configure, options, read_key, target_from
+from assistant import BACKEND, configure, options, read_key, target_from, text_model_from
 from smoke_agents import browser_roundtrip, serving
 
 
@@ -178,10 +178,13 @@ def main():
     try:
         profile = target_from(args)
         print(f"PROFILE {profile.origin} {profile.model}", flush=True)
+        text_model = text_model_from(args) if args.browser else ""
+        if text_model:
+            print(f"PROFILE text-only {profile.origin} {text_model}", flush=True)
         key = read_key(args.ask_key)
         logging.disable(logging.CRITICAL)
         with tempfile.TemporaryDirectory(prefix="aide-live-") as data:
-            configure(Path(data), profile, key, testing=True)
+            configure(Path(data), profile, key, testing=True, text_model=text_model)
             os.chdir(BACKEND)
             asyncio.run(run(profile, args.browser))
     except TestFailure as exc:

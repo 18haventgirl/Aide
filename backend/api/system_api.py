@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException
 from sqlalchemy import text
 
 from core.auth_core import CurrentUserOptional
-from core.model_target import model_target
+from core.model_target import model_target, text_chat_target
 from core.runtime import agents_enabled, parser_mode
 from service.service_manager import service_manager
 
@@ -31,4 +31,6 @@ def capabilities(current_user: dict | None = CurrentUserOptional):
         data["parserTarget"] = model_target(parser=True).describe()
     if current_user and agents_enabled():
         data["chatTarget"] = model_target().describe()
+        if text_target := text_chat_target():
+            data["textChatTarget"] = text_target.describe()
     return data

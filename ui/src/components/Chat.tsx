@@ -12,8 +12,9 @@ import { useAppSelector } from "../store/hooks";
 
 interface ChatProps {
   target?: ModelTarget;
+  textTarget?: ModelTarget;
   messages: Message[];
-  onSendMessage: (message: string) => boolean;
+  onSendMessage: (message: string, mode: 'text' | 'general') => boolean;
   isLoading?: boolean;
   onStop?: () => void;
   streamingResponse?: string;
@@ -33,13 +34,16 @@ function ReplyStatus() {
 }
 
 export function Chat({
-  target, messages, onSendMessage, isLoading, streamingResponse, onStop,
+  target, textTarget, messages, onSendMessage, isLoading, streamingResponse, onStop,
   wsStatus = 'disconnected', conversationId, onSelectConversation, conversationListKey,
 }: ChatProps) {
   const { user } = useAppSelector(s => s.auth);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const [inputText, setInputText] = useState("");
   const [isComposing, setIsComposing] = useState(false);
+  const [toolsSelected, setToolsSelected] = useState(false);
+  const textOnly = !!textTarget && !toolsSelected;
+  const activeTarget = textOnly ? textTarget : target;
   const composer = useRef<HTMLTextAreaElement>(null);
   const [showConversationList, setShowConversationList] = useState(false);
 
@@ -49,8 +53,8 @@ export function Chat({
 
   const handleSend = useCallback(() => {
     if (!inputText.trim() || wsStatus !== 'connected' || isLoading) return;
-    if (onSendMessage(inputText)) setInputText('');
-  }, [inputText, onSendMessage, wsStatus, isLoading]);
+    if (onSendMessage(inputText, textOnly ? 'text' : 'general')) setInputText('');
+  }, [inputText, onSendMessage, wsStatus, isLoading, textOnly]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey && !isComposing) {
@@ -63,11 +67,25 @@ export function Chat({
 
   return (
     <div className="relative flex h-full min-h-0 flex-col">
-      <WorkspaceHeader title="智能对话" description={target
-        ? `发送后，本轮内容、会话历史及调用的工具结果将交给 ${target.origin} 的 ${target.model} 处理。请勿输入敏感信息。`
-        : '消息会发送到已配置的模型服务，请勿输入敏感信息。'} actions={
+      <WorkspaceHeader title="智能对话" description={activeTarget
+        ? `${activeTarget.origin} · ${activeTarget.model}。${textOnly
+          ? '发送本轮内容及相关历史，不调用工具。'
+          : '发送本轮内容、相关历史及调用的工具结果。'}请勿输入敏感信息。`
+        : '消息会发送到已配置的模型服务，请勿输入敏感信息。'} actions={<>
+        {textTarget && (
+          <div role="group" aria-label="对话模式" className="flex gap-0.5 rounded-xl border bg-muted p-1">
+            {([true, false] as const).map(plain => (
+              <button key={String(plain)} type="button" aria-pressed={textOnly === plain}
+                disabled={isLoading} onClick={() => setToolsSelected(!plain)}
+                className={`rounded-lg px-3 py-1.5 text-sm font-medium disabled:opacity-60 ${textOnly === plain
+                  ? 'bg-background text-primary shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
+                {plain ? '纯对话' : '工具助手'}
+              </button>
+            ))}
+          </div>
+        )}
         <Button variant="outline" size="sm" onClick={() => setShowConversationList(true)}><History className="h-4 w-4" />会话记录</Button>
-      } />
+      </>} />
 
       {/* Connection warning */}
       {!connected && (
@@ -83,14 +101,20 @@ export function Chat({
           <div className="mx-auto flex min-h-full max-w-3xl flex-col items-center justify-center py-8 text-center">
             <span className="mb-6 flex h-14 w-14 items-center justify-center rounded-2xl border border-primary/10 bg-primary/5 text-primary"><Bot className="h-7 w-7" strokeWidth={1.5} /></span>
             <p className="mb-3 text-sm font-medium tracking-[0.12em] text-muted-foreground">AIDE · 日常与健康记录</p>
-            <h2 className="text-[1.75rem] font-semibold tracking-tight sm:text-3xl">从今天想记录的事开始</h2>
-            <p className="mt-3 max-w-md text-base leading-7 text-muted-foreground">整理待办、留下灵感，也能回顾就诊与身体状况。</p>
+            <h2 className="text-[1.75rem] font-semibold tracking-tight sm:text-3xl">{textOnly ? '想从什么话题开始？' : '从今天想记录的事开始'}</h2>
+            <p className="mt-3 max-w-md text-base leading-7 text-muted-foreground">{textOnly
+              ? '直接提问或接着上次的话题聊。需要读写笔记或待办时，请选择工具助手。'
+              : '整理待办、留下灵感，也能回顾就诊与身体状况。'}</p>
             <div className="mt-8 grid w-full gap-3 text-left sm:grid-cols-3">
-              {[
+              {(textOnly ? [
+                { title: '拆解计划', text: '帮我把周末的读书计划分成三个步骤', icon: CheckSquare },
+                { title: '整理思路', text: '我想准备一次简短的分享，请先问我三个问题', icon: FileText },
+                { title: '聊聊近况', text: '今天我想随便聊一聊', icon: MessageCircle },
+              ] : [
                 { title: '整理待办', text: '帮我整理今天需要完成的事情', icon: CheckSquare },
                 { title: '记录灵感', text: '帮我把接下来的想法整理成笔记', icon: FileText },
                 { title: '聊聊近况', text: '我想记录一下最近的身体状况', icon: MessageCircle },
-              ].map(({ title, text, icon: Icon }) => <button key={title} onClick={() => setInputText(text)} disabled={!connected} className="surface-card group p-4 text-left transition-colors hover:border-primary/30 disabled:opacity-60">
+              ]).map(({ title, text, icon: Icon }) => <button key={title} onClick={() => setInputText(text)} disabled={!connected} className="surface-card group p-4 text-left transition-colors hover:border-primary/30 disabled:opacity-60">
                 <span className="flex items-center justify-between text-primary"><Icon className="h-5 w-5" strokeWidth={1.5} /><ArrowUpRight className="h-4 w-4 text-slate-300 group-hover:text-primary" /></span>
                 <span className="mt-3 block text-base font-medium">{title}</span><span className="mt-1 block text-sm leading-6 text-muted-foreground">{text}</span>
               </button>)}

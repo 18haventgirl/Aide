@@ -333,6 +333,8 @@ test('sending records the selected conversation and refuses disconnected sends',
   assert.equal(service.sendChatMessage('synthetic message', 'medical'), true);
   assert.equal(socket.sent[0].metadata.conversation_id, 'conversation-a');
   assert.equal(socket.sent[0].metadata.mode, 'medical');
+  assert.equal(service.sendChatMessage('read only', 'text'), true);
+  assert.deepEqual(socket.sent[1].metadata, {mode: 'text', conversation_id: 'conversation-a'});
   service.disconnect();
 });
 

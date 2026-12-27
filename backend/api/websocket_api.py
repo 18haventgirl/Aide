@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 # 导入认证核心模块
 from core.auth_core import AdminUser, auth_service
+from core.model_target import text_chat_target
 from core.auth_core.middleware import get_token_from_request, trusted_origin
 
 # 导入服务管理器
@@ -284,7 +285,10 @@ async def handle_stream_chat(
     await ensure_services_initialized()
     manager = get_session_manager_for_user(int(user_id))
     context = initialize_context(int(user_id)).model_copy(deep=True)
-    agent = _get_agent_by_name("Medical Health Agent" if mode == "medical" else "Triage Agent")
+    if mode == "text":
+        agent = performance_manager.get_assistant_manager().get_text_agent()
+    else:
+        agent = _get_agent_by_name("Medical Health Agent" if mode == "medical" else "Triage Agent")
     cid = conversation_id or uuid4().hex
     context.write_receipts.clear()
     context.conversation_id = cid
@@ -306,7 +310,8 @@ async def handle_stream_chat(
         await session.update_conversation_title(" ".join(message.split())[:24])
     response = ChatResponse(
         conversation_id=cid, current_agent=agent.name, messages=[], events=[],
-        context=context.model_dump(), agents=_build_agents_list(), raw_response="",
+        context={} if mode == "text" else context.model_dump(),
+        agents=[] if mode == "text" else _build_agents_list(), raw_response="",
     )
 
     async def send(content: dict) -> None:
@@ -375,6 +380,9 @@ class CustomMessageHandler(WebSocketMessageHandler):
         content = message.content.get("message") if isinstance(message.content, dict) else message.content
         if not isinstance(content, str) or not content.strip() or len(content) > 40000:
             return await self._error(connection_id, "请发送 1–40000 字的消息")
+        mode = message.metadata.get("mode")
+        if mode not in (None, "general", "medical", "text") or (mode == "text" and not text_chat_target()):
+            return await self._error(connection_id, "当前对话模式不可用，请刷新页面后重新选择。")
         cid = message.metadata.get("conversation_id")
         if cid is not None and (not isinstance(cid, str) or len(cid) > 64):
             return await self._error(connection_id, "会话标识无效")
@@ -388,7 +396,7 @@ class CustomMessageHandler(WebSocketMessageHandler):
             return await self._error(connection_id, "已有任务运行中，请稍后重试。")
         self._stats["admitted"] += 1
         task = asyncio.create_task(self._run(
-            owner, content, connection_id, authenticated_user, cid, message.metadata.get("mode")))
+            owner, content, connection_id, authenticated_user, cid, mode))
         self._running[owner] = (connection_id, task)
         task.add_done_callback(lambda done: self._release(owner, done))
 

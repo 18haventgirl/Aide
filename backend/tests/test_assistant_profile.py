@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from core.model_target import ModelTarget
+from core.model_target import ModelTarget, text_chat_target
 
 SPEC = importlib.util.spec_from_file_location(
     "aide_chat_cli", Path(__file__).resolve().parents[2] / "scripts/assistant.py")
@@ -33,6 +33,18 @@ class ChatProfileTests(unittest.TestCase):
             self.assertNotIn("env-credential", str(vars(args)))
             self.assertEqual(cli.target_from(args), ModelTarget("https://model.example/v1", "sample-model"))
             self.assertEqual(cli.read_key(False), "env-credential")
+
+    def test_text_profile_is_optional_and_cannot_supply_another_endpoint(self):
+        with patch.dict(os.environ, {"OPENAI_API_BASE_URL": "https://model.example/v1"}, clear=True):
+            self.assertIsNone(text_chat_target())
+            os.environ["AIDE_TEXT_CHAT_MODEL"] = "openai/small"
+            self.assertEqual(text_chat_target(), ModelTarget("https://model.example/v1", "small"))
+            for name in ("sk-private", "bad model"):
+                os.environ["AIDE_TEXT_CHAT_MODEL"] = name
+                with self.assertRaises(RuntimeError):
+                    text_chat_target()
+                with self.assertRaises(ValueError):
+                    cli.text_model_from(argparse.Namespace(endpoint="https://model.example/v1", text_model=name))
 
     def test_adapter_prefix_matches_the_selected_model(self):
         target = cli.target_from(argparse.Namespace(endpoint="https://gateway.example/v1/", model="openai/chat-model"))

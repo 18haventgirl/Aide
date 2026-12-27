@@ -25,6 +25,8 @@ from core.model_target import ModelTarget
 def options(parser: argparse.ArgumentParser):
     parser.add_argument("--endpoint", default=os.getenv("OPENAI_API_BASE_URL"))
     parser.add_argument("--model", default=os.getenv("OPENAI_CHAT_MODEL"))
+    parser.add_argument("--text-model", default=os.getenv("AIDE_TEXT_CHAT_MODEL"),
+                        help="Optional text-only model at the same endpoint, no tools or automatic failover")
     parser.add_argument("--ask-key", action="store_true", help="Prompt without echo instead of reading OPENAI_API_KEY")
 
 
@@ -39,6 +41,12 @@ def target_from(args: argparse.Namespace) -> ModelTarget:
     if not re.fullmatch(r"[A-Za-z0-9_./:+-]{1,128}", target.model) or target.model.lower().startswith("sk-"):
         raise ValueError("Invalid chat model name.")
     return target
+
+
+def text_model_from(args: argparse.Namespace) -> str:
+    if not args.text_model:
+        return ""
+    return target_from(argparse.Namespace(endpoint=args.endpoint, model=args.text_model)).model
 
 
 def read_key(ask: bool) -> str:
@@ -57,7 +65,7 @@ def read_key(ask: bool) -> str:
     return key
 
 
-def configure(data: Path, target: ModelTarget, key: str, *, testing: bool = False):
+def configure(data: Path, target: ModelTarget, key: str, *, text_model: str = "", testing: bool = False):
     """Configure before any Aide or provider imports that capture the environment."""
     target.describe()
     static = ROOT / "ui/dist"
@@ -70,6 +78,7 @@ def configure(data: Path, target: ModelTarget, key: str, *, testing: bool = Fals
         DB_TYPE="sqlite", DB_ECHO="false", SQLITE_PATH=str(data / "aide.sqlite"),
         AIDE_STATIC_DIR=str(static), AIDE_PUBLIC_ORIGIN="", AIDE_ENABLE_LOCAL_TEST_LOGIN="false",
         AIDE_ENABLE_AGENTS="true", AIDE_MODEL_ADAPTER="openai", AIDE_PARSER_MODE="local",
+        AIDE_TEXT_CHAT_MODEL=text_model,
         AIDE_EXTERNAL_MCP="false", AIDE_ENABLE_NOTE_EMBEDDINGS="false",
         MEDICAL_WARMUP="false", MEDICAL_USE_RERANKER="false", NOTES_LOCAL_SEARCH="false",
         NOTE_DENSE_SEARCH="false", CHROMA_CLIENT_MODE="local", CHROMA_PERSIST_DIR=str(data / "vectors"),
@@ -94,7 +103,10 @@ def main():
     try:
         target = target_from(args)
         print(f"Aide chat: {target.origin}  {target.model}", flush=True)
-        configure(args.data_dir, target, read_key(args.ask_key))
+        text_model = text_model_from(args)
+        if text_model:
+            print(f"Text-only chat: {target.origin}  {text_model}", flush=True)
+        configure(args.data_dir, target, read_key(args.ask_key), text_model=text_model)
     except ValueError as exc:
         parser.error(str(exc))
 

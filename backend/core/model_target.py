@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 import hashlib
 import os
+import re
 from urllib.parse import urlsplit
 
 
@@ -39,3 +40,14 @@ def model_target(*, parser: bool = False) -> ModelTarget:
     url = (os.getenv("MEDICAL_PARSER_BASE_URL") if parser else None) or os.getenv("OPENAI_API_BASE_URL")
     model = (os.getenv("MEDICAL_PARSER_MODEL") if parser else None) or os.getenv("OPENAI_CHAT_MODEL")
     return ModelTarget((url or "https://api.openai.com/v1").rstrip("/"), (model or "gpt-4o").removeprefix("openai/"))
+
+
+def text_chat_target() -> ModelTarget | None:
+    """Optional no-tool chat on the same server-configured origin and client."""
+    model = os.getenv("AIDE_TEXT_CHAT_MODEL", "").removeprefix("openai/")
+    if not model:
+        return None
+    if (os.getenv("AIDE_MODEL_ADAPTER", "openai") != "openai"
+            or not re.fullmatch(r"[A-Za-z0-9_./:+-]{1,128}", model) or model.lower().startswith("sk-")):
+        raise RuntimeError("Set a valid text-only model name with the OpenAI-compatible adapter")
+    return ModelTarget(model_target().base_url, model)

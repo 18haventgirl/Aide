@@ -60,12 +60,16 @@ try {
   await button('智能对话').click();
   const socket = await opening;
   const input = page.getByRole('textbox', { name: '聊天消息' });
+  const plain = button('纯对话'), tools = button('工具助手');
+  assert.equal(await plain.getAttribute('aria-pressed'), 'true');
+  assert((await page.locator('.workspace-header:visible').innerText()).includes('fixture-text'));
   await input.fill('虚构测试的第一条消息');
   await button('发送消息').click();
   const answer = page.getByText('虚构测试回复完成', {exact: true});
   await answer.first().waitFor();
   await input.fill('hold-for-stop');
   await button('发送消息').click();
+  assert(await tools.isDisabled());
   await button('停止生成').click();
   await page.getByText('本轮已停止。', {exact: true}).waitFor();
   const edit = button('重新编辑');
@@ -91,6 +95,10 @@ try {
   await answer.nth(2).waitFor();
   assert.equal(await answer.count(), 3);
   await input.fill('save-fixture-note');
+  await tools.click();
+  assert.equal(await input.inputValue(), 'save-fixture-note');
+  assert.equal(await tools.getAttribute('aria-pressed'), 'true');
+  assert((await page.locator('.workspace-header:visible').innerText()).includes('gpt-4o-mini'));
   await input.press('Enter');
   const receipt = page.getByText('系统回执 · 笔记已保存', {exact:true});
   await receipt.waitFor();
@@ -106,6 +114,7 @@ try {
   assert.deepEqual(sockets, [socket.url(), socket.url()]);
   await receipt.waitFor();
   await answer.nth(3).waitFor();
+  assert.equal(await plain.getAttribute('aria-pressed'), 'true');
   assert.equal(await answer.count(), 4);
   assert.equal(await receipt.count(), 1);
   assert.equal(await edit.count(), 2);

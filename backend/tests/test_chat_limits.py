@@ -110,6 +110,15 @@ class ChatLimits(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.handler.get_stats()["active_tasks"], 0)
             self.assertEqual(self.manager.send_to_connection.await_args.args[1].type, MessageType.AI_ERROR)
 
+    async def test_unavailable_or_unknown_mode_cannot_fall_back_to_tool_execution(self):
+        with patch("api.websocket_api.handle_stream_chat") as stream, patch("api.websocket_api.text_chat_target", return_value=None):
+            for mode in ("text", "unexpected", ["text"]):
+                request = WebSocketMessage(type=MessageType.CHAT, content="test", metadata={"mode": mode})
+                await self.handler.handle_chat("a1", request, {"user_id": "a"})
+            stream.assert_not_called()
+            self.assertEqual(self.manager.send_to_connection.await_count, 3)
+            self.assertEqual(self.handler.get_stats()["admitted"], 0)
+
     async def test_bad_metadata_and_spoofed_owner_never_reach_runner(self):
         with patch("api.websocket_api.handle_stream_chat") as stream:
             await self.send("a1", owner="b")

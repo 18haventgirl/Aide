@@ -333,7 +333,7 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
     await loadHistory(cid);
   }, [loadHistory, historyRequest, isLoading, saveConversationId]);
 
-  const handleSendMessage = useCallback((content: string, mode: 'general' | 'medical' = 'general') => {
+  const handleSendMessage = useCallback((content: string, mode: 'general' | 'medical' | 'text' = 'general') => {
     if (!content.trim() || isLoading || isRestoring || turnPending.current) return false;
     const ws = getWebSocketService();
     try {
@@ -384,7 +384,7 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
         {!demo && user && <Suspense fallback={<p className="a-status" role="status">正在加载工具…</p>}>
           {chatEnabled && <div className={`${workspace === 'chat' ? 'flex' : 'hidden'} min-h-0 flex-1 flex-col`}>
             {wsError && <p role="alert" className="a-warning">{wsError}</p>}
-            <Chat target={capabilities?.chatTarget} messages={messages} onSendMessage={handleSendMessage} isLoading={isLoading || isRestoring}
+            <Chat target={capabilities?.chatTarget} textTarget={capabilities?.textChatTarget} messages={messages} onSendMessage={handleSendMessage} isLoading={isLoading || isRestoring}
               onStop={isLoading ? () => getWebSocketService()?.send({ type: 'cancel_chat', content: '' }) : undefined}
               streamingResponse={streamingResponse} wsStatus={wsStatus} conversationId={conversationId}
               onSelectConversation={handleSelectConversation} conversationListKey={conversationListKey} />

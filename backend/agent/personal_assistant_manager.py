@@ -20,7 +20,7 @@ from service.models.todo import Todo
 from service.services.preference_service import PreferenceService
 from service.services.todo_service import TodoService
 from core.database_core import DatabaseClient
-from core.model_target import model_target
+from core.model_target import model_target, text_chat_target
 from core.runtime import enabled
 
 from agents import (
@@ -162,6 +162,23 @@ class PersonalAssistantManager:
         )
         return OpenAIChatCompletionsModel(
             model=target.model, openai_client=self._model_client,
+        )
+
+    def get_text_agent(self) -> Agent:
+        """A text-only turn has no tools, handoffs, document access or user profile prompt."""
+        target = text_chat_target()
+        if not target:
+            raise RuntimeError("Text-only mode is disabled")
+        return Agent(
+            name="Conversation Agent",
+            model=OpenAIChatCompletionsModel(model=target.model, openai_client=self._model_client),
+            instructions=(
+                "You are Aide in text-only mode. Answer directly in the user's language. "
+                "Use the supplied conversation only. You cannot read files, search, call tools, "
+                "access records, or modify notes or tasks. Do not claim to have performed actions. "
+                "For requests to save or look up personal data, explain how to select 工具助手. "
+                "For health topics, do not diagnose, prescribe or fabricate personal records."
+            ),
         )
 
     def _create_model_settings(self) -> ModelSettings:

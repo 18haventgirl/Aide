@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 
-from core.model_target import model_target
+from core.model_target import model_target, text_chat_target
 
 ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env")
@@ -59,3 +59,4 @@ def validate_config():
             raise RuntimeError("Provider parsing requires requirements-provider.txt")
     if agents_enabled():
         model_target().describe()
+        text_chat_target()
