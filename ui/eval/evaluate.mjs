@@ -71,7 +71,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (process.argv.includes('--json')) console.log(JSON.stringify({ results, latency }, null, 2));
   else {
     console.log('Synthetic regression set. Same date, scope and safety rules for both modes.');
-    console.table(results.map(({ missed: _misses, ...metrics }) => metrics));
+    console.table(results, Object.keys(results[0]).filter(key => key !== 'missed'));
     console.log('Hybrid misses:', results[1].missed);
     console.log('Warm Node.js search only, excluding network, rendering and worker transfer. Large case repeats the same records.');
     console.table(latency);

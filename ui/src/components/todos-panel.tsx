@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { CheckSquare, Plus, Calendar, AlertCircle, Edit3, Trash2, X, Flag, CheckCircle, Circle, BarChart3, MoreHorizontal } from 'lucide-react';
 import { Button } from './ui/button';
 import type { Todo, TodoCreateRequest, TodoUpdateRequest, TodoStatsResponse, PersonDataFilter } from '../lib/types';

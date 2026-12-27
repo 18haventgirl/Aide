@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { FileText, Plus, Search, Tag, Edit3, Trash2, X, MoreHorizontal } from 'lucide-react';
 import { Button } from './ui/button';
 import type { Note, NoteCreateRequest, PersonDataFilter } from '../lib/types';
