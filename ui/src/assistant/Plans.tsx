@@ -14,7 +14,7 @@ export type Request = PlanRequest | MemoryRequest | { kind: 'delivery' | 'note';
   { kind: 'confirm'; plan: Plan; action: 'delete' | 'undo' };
 
 export type Actions = {
-  edit: (request: Request) => void; view: (key?: string) => void; records: () => void; busy: boolean;
+  edit: (request: Request) => void; view: (key?: string) => void; records: (tab?: 'notes' | 'todos') => void; busy: boolean;
   complete: (plan: Plan, step: Step) => void; quiet: (plan: Plan, op: 'snooze' | 'resume') => void;
 };
 const states = { active: '进行中', draft: '草稿', closed: '已结束' } as const;

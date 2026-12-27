@@ -92,7 +92,10 @@ async def completion(request: Request):
         if instruction.startswith(("你是个人计划助理", "你是写作助理")):
             assert not tools and payload["model"] == "fixture-text"
             assert "不可选用的偏好" not in str(payload)
-            if instruction.startswith("你是个人计划助理"):
+            if instruction.startswith("你是个人计划助理") and "fixture-malformed-plan" in latest["content"]:
+                assert len(payload["messages"]) == 2, "No implicit memory in a new plan"
+                reply = '{"private-provider-marker":"unexpected",'
+            elif instruction.startswith("你是个人计划助理"):
                 assert "先给出分享提纲" in str(payload["messages"][:-1])
                 reply = json.dumps({"title": "项目分享准备", "steps": [
                     {"title": "整理分享提纲", "detail": "围绕用户、难点和解决方案，先写出三个要点。", "minutes": 20},

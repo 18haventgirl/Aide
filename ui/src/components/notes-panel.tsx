@@ -1,260 +1,142 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
-import { FileText, Plus, Search, Tag, Edit3, Trash2, X, MoreHorizontal } from 'lucide-react';
-import { Button } from './ui/button';
-import type { Note, NoteCreateRequest, PersonDataFilter } from '../lib/types';
-import { useLatestRequest } from '../hooks/useLatestRequest';
+import { useCallback, useEffect, useState } from 'react';
+import { FilePenLine, FileText, PencilLine, Plus, Search, Tag, Trash2 } from 'lucide-react';
+import { useOperation } from '../assistant/api';
+import { Modal } from '../studio/Reader';
+import { RecordList } from './record-layout';
+import { PER_PAGE, saveRecord, useRecordPage } from '../hooks/useRecordPage';
+import type { Note } from '../lib/types';
+import type { SearchNote } from '../lib/api-contracts';
 import { noteAPI } from '../services/apiService';
 
-const PREDEFINED_TAGS = [
-  { value: 'lifestyle tips', label: '生活小贴士' },
-  { value: 'cooking advice', label: '烹饪建议' },
-  { value: 'weather interpretation', label: '天气解读' },
-  { value: 'news context', label: '新闻背景' }
-];
+const builtins: Record<string, string> = {
+  'lifestyle tips': '生活小贴士', 'cooking advice': '烹饪建议', 'weather interpretation': '天气解读', 'news context': '新闻背景',
+};
+const states: Record<string, string> = { draft: '草稿', published: '已保存', archived: '已归档' };
+const empty = { title: '', content: '', tag: '', status: 'draft' };
+const tagName = (tag: string) => Object.hasOwn(builtins, tag) ? builtins[tag] : tag;
+const statusName = (s: string) => Object.hasOwn(states, s) ? states[s] : s;
+const updated = (n: Note) => (n.updated_at ?? n.last_updated ?? n.created_at ?? '').slice(0, 10);
+type Props = { userId: number; changed: () => void };
 
-interface NotesPanelProps { userId: number }
-type SearchNote = Note & { snippet?: string };
-
-export function NotesPanel({ userId }: NotesPanelProps) {
-  const [notes, setNotes] = useState<Note[]>([]);
-  const [searchResults, setSearchResults] = useState<SearchNote[]>([]);
-  const [searchError, setSearchError] = useState('');
-  const searchController = useRef<AbortController | null>(null);
-  const [listLoading, setListLoading] = useState(false);
-  const [searchLoading, setSearchLoading] = useState(false);
-  const [opLoading, setOpLoading] = useState(false);
-  const [showForm, setShowForm] = useState(false);
-  const [editing, setEditing] = useState<Note | null>(null);
-  const [detail, setDetail] = useState<Note | null>(null);
-  const [searchQ, setSearchQ] = useState('');
-  const [filter, setFilter] = useState<PersonDataFilter>({});
+export function NotesPanel({ userId, changed }: Props) {
+  const uid = String(userId);
+  const [query, search] = useState('');
+  const [tag, byTag] = useState('');
+  const [status, byStatus] = useState('');
   const [tags, setTags] = useState<string[]>([]);
-  const [showFilters, setShowFilters] = useState(false);
-  const [menuOpen, setMenuOpen] = useState<number | null>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const requestSeq = useLatestRequest();
-  const listSeq = useLatestRequest();
-  const tagsSeq = useLatestRequest();
-  const detailSeq = useLatestRequest();
-  const activeSearch = showFilters && !!searchQ.trim();
-  const loading = activeSearch ? searchLoading : listLoading;
-
-  const [form, setForm] = useState<NoteCreateRequest>({ title: '', content: '', tag: '', status: 'draft' });
-
-  const load = useCallback(async () => {
-    const seq = listSeq.next();
-    setListLoading(true);
-    try {
-      const r = await noteAPI.getNotes(userId.toString(), { tag: filter.tag, status: filter.status, search: filter.search, limit: 50 });
-      if (listSeq.isCurrent(seq) && r.success !== false) setNotes(Array.isArray(r.data?.data) ? r.data.data : []);
-    } catch { /* Keep the last successful list visible on transient failures. */ }
-    if (listSeq.isCurrent(seq)) setListLoading(false);
-  }, [userId, filter.tag, filter.status, filter.search, listSeq]);
-
-  const loadTags = useCallback(async () => {
-    const seq = tagsSeq.next();
-    try { const r = await noteAPI.getTags(userId.toString()); if (tagsSeq.isCurrent(seq)) setTags(r.data?.data || []); } catch { if (tagsSeq.isCurrent(seq)) setTags([]); }
-  }, [userId, tagsSeq]);
-
-  const search = useCallback(async () => {
-    const query = searchQ.trim();
-    if (!query) { await load(); return; }
-    const seq = requestSeq.next();
-    searchController.current?.abort();
-    const controller = new AbortController();
-    searchController.current = controller;
-    setSearchLoading(true);
-    setSearchError('');
-    try {
-      const r = await noteAPI.searchNotes(userId.toString(), { query, tag: filter.tag, status: filter.status, limit: 20, use_vector_search: false }, controller.signal);
-      if (requestSeq.isCurrent(seq) && r.success !== false) setSearchResults(Array.isArray(r.data?.data) ? r.data.data : []);
-    } catch {
-      if (!controller.signal.aborted && requestSeq.isCurrent(seq)) setSearchError('搜索暂时失败，请重试');
-    }
-    if (requestSeq.isCurrent(seq)) setSearchLoading(false);
-  }, [searchQ, userId, filter.tag, filter.status, load, requestSeq]);
-
-  const cancelSearch = useCallback(() => { searchController.current?.abort(); requestSeq.invalidate(); }, [requestSeq]);
-
-  const clearSearch = async () => { setSearchQ(''); setSearchResults([]); setSearchError(''); await load(); };
-  const toggleSearchPanel = async () => {
-    if (showFilters) {
-      setSearchQ('');
-      setShowFilters(false);
-      setSearchResults([]);
-      setSearchError('');
-      await load();
-      return;
-    }
-    setShowFilters(true);
-  };
-
-  const submit = async () => {
-    setOpLoading(true);
-    try {
-      if (editing) {
-        await noteAPI.updateNote(userId.toString(), editing.id.toString(), { title: form.title, content: form.content, tag: form.tag, status: form.status });
-      } else {
-        await noteAPI.createNote(userId.toString(), form);
-      }
-      setShowForm(false); setEditing(null);
-      setForm({ title: '', content: '', tag: '', status: 'draft' });
-      await Promise.all([load(), loadTags()]);
-      if (showFilters && searchQ.trim()) await search();
-    } catch { /* noop */ }
-    setOpLoading(false);
-  };
-
-  const remove = async (id: number) => {
-    if (opLoading || !confirm('删除这条笔记？')) return;
-    setOpLoading(true);
-    try { await noteAPI.deleteNote(userId.toString(), id.toString()); await Promise.all([load(), loadTags()]); if (showFilters && searchQ.trim()) await search(); } catch { /* noop */ }
-    setOpLoading(false);
-    setMenuOpen(null);
-  };
-
-  const startEdit = (n: Note) => { setEditing(n); setForm({ title: n.title, content: n.content, tag: n.tag || '', status: n.status }); setShowForm(true); setMenuOpen(null); };
-  const openDetail = async (n: Note) => {
-    const seq = detailSeq.next();
-    try {
-      const r = await noteAPI.getNote(userId.toString(), n.id.toString());
-      const current = r.data;
-      if (detailSeq.isCurrent(seq) && current?.id === n.id && String(current.user_id) === String(userId)) setDetail(current);
-    } catch { /* API interceptor reports failure; do not present a stale cached detail. */ }
-  };
-
-  useEffect(() => { Promise.all([load(), loadTags()]).catch(() => {}); return () => { listSeq.invalidate(); tagsSeq.invalidate(); }; }, [load, loadTags, listSeq, tagsSeq]);
+  const [open, setOpen] = useState<'show' | 'form' | 'delete'>();
+  const [note, current] = useState<Note>();
+  const [fields, edit] = useState(empty);
+  const op = useOperation();
+  const phrase = query.trim();
+  const load = useCallback(async (offset: number, signal: AbortSignal): Promise<SearchNote[]> => {
+    const filters = { tag: tag || undefined, status: status || undefined };
+    const r = phrase ? await noteAPI.searchNotes(uid, { ...filters, query: phrase, limit: 50, use_vector_search: false }, signal)
+      : await noteAPI.getNotes(uid, { ...filters, limit: PER_PAGE + 1, offset });
+    if (!Array.isArray(r.data?.data)) throw new Error('暂时无法读取笔记，请重试。');
+    return r.data.data.filter(n => String(n.user_id) === uid);
+  }, [uid, tag, status, phrase]);
+  const list = useRecordPage(load, !!phrase);
+  const filtered = !!(phrase || tag || status);
   useEffect(() => {
-    cancelSearch();
-    setSearchResults([]); setSearchError('');
-    if (!showFilters || !searchQ.trim()) { setSearchLoading(false); return; }
-    setSearchLoading(true);
-    const timer = setTimeout(() => { void search(); }, 300);
-    return () => { clearTimeout(timer); cancelSearch(); };
-  }, [searchQ, showFilters, search, cancelSearch]);
-  useEffect(() => { setNotes([]); setDetail(null); setTags([]); return () => { detailSeq.invalidate(); }; }, [userId, detailSeq]);
-  const displayedNotes: SearchNote[] = (showFilters && searchQ.trim() ? searchResults : notes).filter(n => String(n.user_id) === String(userId));
-  useEffect(() => { const h = (e: MouseEvent) => { if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(null); }; document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h); }, []);
+    let active = true;
+    noteAPI.getTags(uid).then(r => {
+      if (active && Array.isArray(r.data?.data)) setTags(r.data.data.filter(t => typeof t === 'string' && t));
+    }).catch(() => { /* Existing and built-in labels remain available. */ });
+    return () => { active = false; };
+  }, [uid, list.revision]);
 
-  const tagLabel = (v: string) => PREDEFINED_TAGS.find(t => t.value === v)?.label || v;
-  const fmt = (d: string | null) => d ? new Date(d).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
-  const sc = (s: string) => ({ draft: 'bg-gray-100 text-gray-600', published: 'bg-green-100 text-green-700', archived: 'bg-yellow-100 text-yellow-700' }[s] || 'bg-gray-100');
-
-  return (
-    <div className="h-full min-h-0 flex flex-col">
-      {/* Compact header */}
-      <div className="flex shrink-0 items-center justify-between border-b border-border px-5 py-4">
-        <h3 className="text-sm font-heading font-semibold text-foreground/80 flex items-center gap-1.5">
-          <FileText className="w-3.5 h-3.5" />笔记
-        </h3>
-        <div className="flex items-center gap-1">
-          <button onClick={toggleSearchPanel} className={`p-1.5 rounded-md transition-colors ${showFilters ? 'bg-primary/10 text-primary' : 'hover:bg-muted text-muted-foreground'}`} title={showFilters ? '退出搜索' : '搜索'}><Search className="w-3.5 h-3.5" /></button>
-          <button onClick={() => { setEditing(null); setForm({ title: '', content: '', tag: '', status: 'draft' }); setShowForm(true); }} className="p-1.5 rounded-md hover:bg-primary/10 text-primary transition-colors" title="新建笔记"><span className="flex items-center gap-1.5 px-1 text-xs"><Plus className="w-4 h-4" />新建笔记</span></button>
-        </div>
-      </div>
-
-      {/* Collapsible filter bar */}
-      {showFilters && (
-        <div className="px-5 py-3 border-b border-border bg-muted/20 space-y-2 animate-fade-in">
-          <div className="relative">
-            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
-            <input value={searchQ} onChange={e => setSearchQ(e.target.value)} onKeyDown={e => e.key === 'Enter' && search()} placeholder="搜索..." className="w-full pl-8 pr-8 py-1.5 text-xs border border-border rounded-lg focus:ring-1 focus:ring-primary outline-none bg-white" />
-            {searchQ && <button onClick={clearSearch} className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground" title="清除搜索"><X className="w-3.5 h-3.5" /></button>}
-          </div>
-          <div className="flex gap-1.5">
-            <select value={filter.tag || ''} onChange={e => setFilter({ ...filter, tag: e.target.value || undefined })} className="flex-1 px-2 py-1 text-xs border border-border rounded-md bg-white">
-              <option value="">所有标签</option>
-              {PREDEFINED_TAGS.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
-              {tags.filter(t => !PREDEFINED_TAGS.some(p => p.value === t)).map(t => <option key={t} value={t}>{t}</option>)}
-            </select>
-            <select value={filter.status || ''} onChange={e => setFilter({ ...filter, status: e.target.value || undefined })} className="flex-1 px-2 py-1 text-xs border border-border rounded-md bg-white">
-              <option value="">所有状态</option>
-              <option value="draft">草稿</option>
-              <option value="published">已发布</option>
-              <option value="archived">已归档</option>
-            </select>
-          </div>
-        </div>
-      )}
-
-      {/* List */}
-      <div className="min-h-0 flex-1 overflow-y-auto scrollbar-thin">
-        {loading ? (
-          <div className="flex justify-center py-8"><div className="w-6 h-6 rounded-full border-2 border-primary border-t-transparent animate-spin" /></div>
-        ) : searchError && showFilters ? (
-          <div role="alert" className="text-center py-8 text-xs text-destructive">{searchError}<button onClick={search} className="ml-2 underline">重试</button></div>
-        ) : displayedNotes.length === 0 ? (
-          <div className="flex flex-col items-center px-6 py-20 text-center"><span className="mb-4 rounded-xl bg-muted p-3"><FileText className="h-6 w-6 text-muted-foreground" /></span><h3 className="text-sm font-medium">{showFilters && searchQ.trim() ? '未找到相关笔记' : '给灵感一个落脚点'}</h3><p className="mt-2 text-xs leading-6 text-muted-foreground">{showFilters && searchQ.trim() ? '试试其他关键词，或调整筛选条件。' : '点击右上角新建，记下第一条笔记。'}</p></div>
-        ) : (
-          <div className="grid gap-3 p-4 lg:grid-cols-2 xl:grid-cols-3">
-            {displayedNotes.map(n => (
-              <div key={n.id} onClick={() => openDetail(n)} className="group relative cursor-pointer rounded-xl border border-border p-4 transition-colors hover:border-primary/30 hover:bg-primary/[0.02]">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex-1 min-w-0">
-                    <h4 className="text-sm font-medium text-foreground truncate">{n.title}</h4>
-                    {(n.snippet || n.content) && <p className="text-xs text-muted-foreground line-clamp-2 break-words mt-0.5">{n.snippet || n.content}</p>}
-                    <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
-                      {n.tag && <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-xs bg-primary/10 text-primary rounded-full"><Tag className="w-2.5 h-2.5" />{tagLabel(n.tag)}</span>}
-                      <span className={`px-1.5 py-0.5 text-xs rounded-full ${sc(n.status)}`}>{n.status === 'draft' ? '草稿' : n.status === 'published' ? '已发布' : '归档'}</span>
-                      <span className="text-xs text-muted-foreground/60">{fmt(n.last_updated)}</span>
-                    </div>
-                  </div>
-                  {/* ... menu */}
-                  <div className="relative" onClick={e => e.stopPropagation()} ref={menuOpen === n.id ? menuRef : undefined}>
-                    <button onClick={(e) => { e.stopPropagation(); setMenuOpen(menuOpen === n.id ? null : n.id); }} className="p-1 rounded-md hover:bg-muted text-muted-foreground transition-colors hover:text-foreground">
-                      <MoreHorizontal className="w-3.5 h-3.5 text-muted-foreground" />
-                    </button>
-                    {menuOpen === n.id && (
-                      <div className="absolute right-0 top-full mt-1 bg-white rounded-lg shadow-lg border border-border py-1 z-30 min-w-[100px] animate-fade-in">
-                        <button onClick={() => startEdit(n)} className="w-full flex items-center gap-2 px-3 py-1.5 text-xs hover:bg-muted transition-colors"><Edit3 className="w-3 h-3" />编辑</button>
-                        <button onClick={() => remove(n.id)} className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-destructive hover:bg-red-50 transition-colors"><Trash2 className="w-3 h-3" />删除</button>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {detail && <div className="fixed inset-0 bg-black/30 backdrop-blur-sm flex items-center justify-center z-40" onClick={() => setDetail(null)}>
-        <div className="bg-white rounded-2xl p-5 w-full max-w-lg m-4 shadow-xl" onClick={e => e.stopPropagation()}>
-          <div className="flex justify-between items-start gap-3"><h3 className="text-lg font-heading font-semibold">{detail.title}</h3><button onClick={() => setDetail(null)} className="p-1.5 rounded-lg hover:bg-muted"><X className="w-4 h-4" /></button></div>
-          <div className="flex gap-2 mt-2 text-xs text-muted-foreground"><span>{detail.status === 'published' ? '已发布' : detail.status === 'archived' ? '已归档' : '草稿'}</span>{detail.tag && <span>· {tagLabel(detail.tag)}</span>}</div>
-          <div className="mt-4 whitespace-pre-wrap text-sm leading-6 text-foreground/85 max-h-[55vh] overflow-y-auto">{detail.content || '暂无内容'}</div>
-          <div className="mt-4 text-xs text-muted-foreground">更新于 {fmt(detail.last_updated || detail.updated_at)}</div>
-        </div>
-      </div>}
-
-      {/* Form modal */}
-      {showForm && (
-        <div className="fixed inset-0 bg-black/30 backdrop-blur-sm flex items-center justify-center z-50" onClick={() => { setShowForm(false); setEditing(null); }}>
-          <div className="bg-white rounded-2xl p-5 w-full max-w-md m-4 shadow-xl animate-fade-in" onClick={e => e.stopPropagation()}>
-            <div className="flex justify-between items-center mb-4">
-              <h3 className="text-base font-heading font-semibold">{editing ? '编辑笔记' : '新建笔记'}</h3>
-              <button onClick={() => { setShowForm(false); setEditing(null); }} className="p-1.5 rounded-lg hover:bg-muted"><X className="w-4 h-4" /></button>
-            </div>
-            <div className="space-y-3">
-              <input value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} className="field-control" placeholder="标题" />
-              <textarea value={form.content} onChange={e => setForm({ ...form, content: e.target.value })} className="field-control" rows={4} placeholder="内容" />
-              <div className="flex gap-3">
-                <select value={form.tag} onChange={e => setForm({ ...form, tag: e.target.value })} className="field-control min-w-0 flex-1 bg-white">
-                  <option value="">选择标签</option>
-                  {PREDEFINED_TAGS.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
-                </select>
-                <select value={form.status} onChange={e => setForm({ ...form, status: e.target.value })} className="field-control min-w-0 flex-1 bg-white">
-                  <option value="draft">草稿</option><option value="published">已发布</option><option value="archived">已归档</option>
-                </select>
-              </div>
-            </div>
-            <div className="flex justify-end gap-2 mt-5">
-              <Button variant="outline" onClick={() => { setShowForm(false); setEditing(null); }} size="sm">取消</Button>
-              <Button onClick={submit} disabled={!form.title.trim() || opLoading} size="sm">{opLoading ? '保存中...' : editing ? '更新' : '创建'}</Button>
-            </div>
-          </div>
-        </div>
-      )}
+  const options = Array.from(new Set([...Object.keys(builtins), ...tags, ...(fields.tag ? [fields.tag] : [])]));
+  function begin(n?: Note) {
+    current(n); op.setError('');
+    edit(n ? { title: n.title, content: n.content, tag: n.tag || '', status: n.status } : empty);
+    setOpen('form');
+  }
+  function view(id: number) {
+    void op.run('load', async signal => {
+      const { data } = await noteAPI.getNote(uid, String(id));
+      if (signal.aborted) return;
+      if (!data || String(data.user_id) !== uid) throw new Error('笔记已变动，请刷新。');
+      current(data); setOpen('show');
+    });
+  }
+  function close() { if (!op.busy) { setOpen(undefined); current(undefined); op.setError(''); } }
+  function submit() {
+    void op.run('save', async signal => {
+      const value = { ...fields, title: fields.title.trim() };
+      if (open === 'delete' && note) await saveRecord(noteAPI.deleteNote(uid, String(note.id)));
+      else if (note) await saveRecord(noteAPI.updateNote(uid, String(note.id), { ...value, tag: value.tag === (note.tag || '') ? undefined : value.tag }));
+      else await saveRecord(noteAPI.createNote(uid, value));
+      changed();
+      if (signal.aborted) return;
+      if (!note) { search(''); byStatus(''); byTag(''); list.select(0); }
+      setOpen(undefined); current(undefined); edit(empty); list.refresh();
+    });
+  }
+  const message = op.error && <div className="pa-warn" role="alert">{op.error}</div>;
+  const pending = !!op.busy;
+  return <>
+    <div className="pa-record-bar">
+      <label className="pa-search"><Search size={17} /><input aria-label="搜索笔记" type="search" placeholder="搜索标题或正文"
+        value={query} onChange={e => { search(e.target.value); list.select(0); }} /></label>
+      <select className="pa-field" aria-label="笔记标签筛选" value={tag} onChange={e => { byTag(e.target.value); list.select(0); }}>
+        <option value="">所有标签</option>
+        {options.map(t => <option key={t} value={t}>{tagName(t)}</option>)}
+      </select>
+      <select className="pa-field" aria-label="笔记状态筛选" value={status} onChange={e => { byStatus(e.target.value); list.select(0); }}>
+        <option value="">所有状态</option>
+        {Object.keys(states).map(s => <option key={s} value={s}>{statusName(s)}</option>)}
+      </select>
+      <button className="a-btn a-primary" disabled={pending} onClick={() => begin()}><Plus size={16} />新建笔记</button>
     </div>
-  );
+    {!open && message}
+    <RecordList state={list} empty={<>
+      <span className="pa-stamp"><FilePenLine size={23} /></span>
+      <h2>{filtered ? '没有符合条件的笔记' : '在这里记录你的想法'}</h2>
+      {filtered ? <button className="a-btn" onClick={() => { search(''); byTag(''); byStatus(''); list.select(0); }}>清空筛选</button>
+        : <p>计划中交付的提纲、总结和手写笔记都会保存在这里。</p>}
+    </>}>
+      <div className="pa-notebooks">
+        {list.items.map(n => <button className="pa-card pa-paper" key={n.id} disabled={pending} onClick={() => view(n.id)}>
+          <span className="pa-between"><span className="pa-tag" data-tone={n.status === 'published' ? 'routine' : 'draft'}>{statusName(n.status)}</span>
+            <small>{updated(n)}</small></span>
+          <strong><FileText size={18} />{n.title}</strong>
+          <span className="pa-snippet">{n.snippet || n.content || '暂无内容'}</span>
+          {n.tag && <small><Tag size={14} />{tagName(n.tag)}</small>}
+        </button>)}
+      </div>
+      {phrase && list.items.length === 50 && <p className="pa-help">仅显示前 50 条匹配内容，请输入更具体的关键词。</p>}
+    </RecordList>
+    {open === 'show' && note && <Modal title="查看笔记" close={close}
+      footer={<><button className="pa-plain pa-remove" onClick={() => setOpen('delete')}><Trash2 size={15} />删除笔记</button>
+        <button className="a-btn" onClick={close}>返回列表</button>
+        <button className="a-btn a-primary" onClick={() => begin(note)}><PencilLine size={16} />编辑笔记</button></>}>
+      <div className="pa-form pa-full-record"><h3>{note.title}</h3>
+        <p className="pa-meta">{[statusName(note.status), note.tag && tagName(note.tag), updated(note)].filter(Boolean).join(' · ')}</p>
+        <div>{note.content || '暂无内容'}</div></div>
+    </Modal>}
+    {open === 'form' && <Modal title={note ? '编辑笔记' : '新建笔记'} close={close} footer={<>
+      <button className="a-btn" disabled={pending} onClick={close}>取消</button>
+      <button className="a-btn a-primary" onClick={submit} disabled={pending || !fields.title.trim()}>{pending ? '保存中…' : '保存笔记'}</button></>}>
+      <fieldset className="pa-form" disabled={pending}>
+        <label className="pa-label">笔记标题<input className="pa-field" placeholder="给笔记起个名字" maxLength={200} value={fields.title}
+          onChange={e => edit({ ...fields, title: e.target.value })} /></label>
+        <label className="pa-label">正文<textarea className="pa-field" rows={7} maxLength={10000} value={fields.content}
+          onChange={e => edit({ ...fields, content: e.target.value })} /></label>
+        <div className="pa-entry-fields"><label className="pa-label">标签<select className="pa-field" value={fields.tag}
+          onChange={e => edit({ ...fields, tag: e.target.value })}>
+          <option value="">不设标签</option>{options.map(t => <option key={t} value={t}>{tagName(t)}</option>)}
+        </select></label>
+          <label className="pa-label">状态<select className="pa-field" value={fields.status} onChange={e => edit({ ...fields, status: e.target.value })}>
+            {Object.keys(states).map(s => <option key={s} value={s}>{statusName(s)}</option>)}
+          </select></label></div>
+        {message}
+      </fieldset>
+    </Modal>}
+    {open === 'delete' && note && <Modal title="删除笔记？" close={close} footer={<>
+      <button className="a-btn" disabled={pending} onClick={close}>取消</button>
+      <button className="a-btn pa-danger" disabled={pending} onClick={submit}>确认删除笔记</button></>}>
+      <div className="pa-form"><blockquote>{note.title}</blockquote><p>删除后无法恢复。若笔记来自计划，步骤中的笔记链接也将失效。</p>{message}</div>
+    </Modal>}
+  </>;
 }

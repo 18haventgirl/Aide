@@ -14,6 +14,7 @@ import './assistant/assistant.css';
 import './assistant/shell.css';
 import './assistant/conversation.css';
 import './assistant/library.css';
+import './assistant/records.css';
 
 const Tour = lazy(() => import('./assistant/Tour'));
 

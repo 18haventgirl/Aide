@@ -73,6 +73,7 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
   }, [demo]);
   const [archiveOpened, setArchiveOpened] = useState(demo);
   const [request, edit] = useState<Request>();
+  const [recordTab, showRecords] = useState<'notes' | 'todos'>('notes');
   const [planKey, selectPlan] = useState<string>();
   const [prompt, ask] = useState<Prompt>();
   const assistant = useAssistant(!demo);
@@ -384,7 +385,8 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
     dispatch(logout());
   };
 
-  function selectWorkspace(next: Page) {
+  function selectWorkspace(next: Page, tab: 'notes' | 'todos' = 'notes') {
+    if (next === 'personal') showRecords(tab);
     if (next === 'overview' || next === 'compare' || next === 'brief') setArchiveOpened(true);
     if (next === 'plans') selectPlan(undefined);
     if (next === 'today' || next === 'plans' || next === 'memory') void refreshAssistant();
@@ -431,7 +433,7 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
                 <button className="a-btn" onClick={() => setAttempt(value => value + 1)}>重试</button>
               </div> : <p className="a-status">正在读取解析配置…</p>}
           </div>}
-          {workspace === 'personal' && <PersonDataPanel key={healthRevision} userId={Number(user.user_id)} />}
+          {workspace === 'personal' && <PersonDataPanel key={healthRevision} userId={Number(user.user_id)} initial={recordTab} refresh={assistant.refresh} />}
           {workspace === 'agents' && <AgentPanel agents={agents} currentAgent={currentAgent} events={events} guardrails={guardrails} context={context} />}
         </Suspense>}
       </main>

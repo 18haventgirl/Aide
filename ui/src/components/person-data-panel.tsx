@@ -1,59 +1,45 @@
-import React, { useState, useEffect } from 'react';
+import { useId, useRef, useState } from 'react';
 import { FileText, CheckSquare, Activity } from 'lucide-react';
-import { WorkspaceHeader } from './workspace-header';
 import { NotesPanel } from './notes-panel';
 import { TodosPanel } from './todos-panel';
 import type { PersonDataTab } from '../lib/types';
-import { useAppSelector } from '../store/hooks';
 import { HealthRecordsPanel } from './health-records-panel';
 
-interface PersonDataPanelProps { userId?: number }
+const tabs = [
+  ['notes', FileText, '笔记'],
+  ['todos', CheckSquare, '待办'],
+  ['health', Activity, '身体状况'],
+] as const;
 
-export function PersonDataPanel({ userId }: PersonDataPanelProps) {
-  const [activeTab, setActiveTab] = useState<PersonDataTab>('notes');
-  const [currentUserId, setCurrentUserId] = useState<number>(userId || 1);
-  const { user } = useAppSelector(s => s.auth);
+interface Props { userId: number; initial?: PersonDataTab; refresh: () => void }
 
-  useEffect(() => {
-    if (user?.user_id) setCurrentUserId(parseInt(user.user_id));
-    else if (userId) setCurrentUserId(userId);
-  }, [user, userId]);
-
-  const tabs: [PersonDataTab, React.ElementType, string][] = [
-    ['notes', FileText, '笔记'],
-    ['todos', CheckSquare, '待办'],
-    ['health', Activity, '身体状况'],
-  ];
-
-  return (
-    <div className="flex h-full min-h-0 w-full flex-col">
-      <WorkspaceHeader title="我的记录" description="把笔记、待办与健康记录，妥善整理在一起。" />
-      <div className="mx-5 mb-5 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card sm:mx-8 sm:mb-8">
-      <div className="flex shrink-0 gap-1 border-b border-border px-3 sm:px-5" role="tablist" aria-label="个人数据分类">
-        {tabs.map(([tab, Icon, label]) => (
-          <button
-            key={tab}
-            role="tab"
-            aria-selected={activeTab === tab}
-            onClick={() => setActiveTab(tab)}
-            className={`flex min-h-12 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-none py-3 text-sm font-medium transition-colors sm:flex-none sm:gap-2 sm:px-5 ${
-              activeTab === tab
-                ? 'text-primary border-b-2 border-primary'
-                : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
-            }`}
-          >
-            <Icon className="w-4 h-4" />
-            <span>{label}</span>
-          </button>
-        ))}
+export function PersonDataPanel({ userId, initial = 'notes', refresh }: Props) {
+  const [active, choose] = useState<PersonDataTab>(initial);
+  const id = useId();
+  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
+  return <div className="pa-scroll pa-records">
+    <div className="pa-wrap">
+      <header className="pa-heading"><h1>我的记录</h1>
+        <p>查看计划中的待办、保存的笔记和日常测量。</p></header>
+      <div className="pa-record-tabs" role="tablist" aria-label="个人数据分类">
+        {tabs.map(([tab, Icon, label], i) => <button key={tab} ref={node => { buttons.current[i] = node; }}
+          role="tab" id={id + tab} aria-selected={active === tab} tabIndex={active === tab ? 0 : -1}
+          aria-controls={id + '-panel-' + tab} onClick={() => choose(tab)} onKeyDown={e => {
+            const n = tabs.length;
+            const target = ({ ArrowLeft: (i + n - 1) % n, ArrowRight: (i + 1) % n, Home: 0, End: n - 1 } as Record<string, number>)[e.key];
+            if (target === undefined) return;
+            e.preventDefault();
+            choose(tabs[target][0]); buttons.current[target]?.focus();
+          }}>
+          <Icon size={17} />{label}
+        </button>)}
       </div>
-
-      <div className="min-h-0 flex-1 overflow-hidden">
-        {activeTab === 'notes' && <NotesPanel userId={currentUserId} />}
-        {activeTab === 'todos' && <TodosPanel userId={currentUserId} />}
-        {activeTab === 'health' && <HealthRecordsPanel userId={currentUserId} />}
-      </div>
-      </div>
+      {tabs.map(([tab]) => <section key={tab} role="tabpanel" id={id + '-panel-' + tab} aria-labelledby={id + tab}
+        hidden={tab !== active} className={tab === 'health' ? 'pa-card pa-health-log' : 'pa-record-pane'}>
+        {tab === active && (tab === 'notes' ? <NotesPanel userId={userId} changed={refresh} /> :
+          tab === 'todos' ? <TodosPanel userId={userId} changed={refresh} /> :
+            <HealthRecordsPanel userId={userId} />)}
+      </section>)}
     </div>
-  );
+  </div>;
 }

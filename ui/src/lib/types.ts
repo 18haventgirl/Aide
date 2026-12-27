@@ -135,7 +135,7 @@ export interface TodoUpdateRequest {
   title?: string
   description?: string
   priority?: 'high' | 'medium' | 'low'
-  due_date?: string
+  due_date?: string | null
   note_id?: number
   completed?: boolean
 }

@@ -60,6 +60,6 @@ export function Agenda({ data, actions, finish }: { data: Workspace; actions: Ac
       {data.standalone.slice(0, 5).map(t => <button key={t.id} aria-label={'完成待办 ' + t.title} disabled={actions.busy} onClick={() => finish(t)}>
         <Circle size={16} /><div>{t.title}<small>{t.end ? dateTime(t.end, data.now) : '未设期限'}</small></div>
       </button>)}
-      <button className="pa-plain" onClick={actions.records}>前往我的记录<ChevronRight size={14} /></button></div>}
+      <button className="pa-plain" onClick={() => actions.records('todos')}>前往我的记录<ChevronRight size={14} /></button></div>}
   </section>;
 }

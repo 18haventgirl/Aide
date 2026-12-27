@@ -9,7 +9,7 @@ import { CalendarDialog } from './CalendarDialog';
 import { Today } from './Today';
 
 type Props = {
-  page: Page; navigate: (next: Page) => void; user: string; target?: ModelTarget; chat?: (value: string) => void;
+  page: Page; navigate: (next: Page, tab?: 'notes' | 'todos') => void; user: string; target?: ModelTarget; chat?: (value: string) => void;
   context: ReturnType<typeof useAssistant>; request?: Request; edit: (r?: Request) => void;
   planKey?: string; view: (key?: string) => void;
 };
@@ -35,7 +35,7 @@ export function PersonalSpace({ page, navigate, user, target, chat, context, req
     saved(message); view(key);
   }
   const actions: Actions = {
-    edit, view, busy: !!op.busy, records: () => navigate('personal'),
+    edit, view, busy: !!op.busy, records: tab => navigate('personal', tab),
     complete: (plan, step) => void op.run('step', async () => {
       await personalApi.act(plan, step, { operation: step.done ? 'reopen' : 'complete' });
       saved(step.done ? '已重新打开这一步。' : '已完成，待办状态已同步。');
