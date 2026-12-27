@@ -14,6 +14,7 @@
 !backend/
 !backend/requirements-core.lock
 !backend/accounts.py
+!backend/backup.py
 !backend/main.py
 !backend/api/
 !backend/api/**/*.py

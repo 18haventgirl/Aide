@@ -40,7 +40,7 @@ jobs:
         working-directory: backend
         run: |
           python build_evidence_demo.py --check
-          PYTHONPATH=tests python -m unittest -v test_sessions test_evidence_studio test_health_record_api test_health_memory test_medical_parser test_conversation_deletion
+          PYTHONPATH=tests python -m unittest -v test_sessions test_backup test_evidence_studio test_health_record_api test_health_memory test_medical_parser test_conversation_deletion
 
   assistant:
     name: Agent SDK, ownership and MCP transports
@@ -166,6 +166,12 @@ jobs:
           with urlopen(request, timeout=10) as response:
               assert json.load(response)["success"]
           PY
+      - name: Verify an online backup and a restore into a separate file
+        run: |
+          docker compose exec -T aide python backup.py create /data/test-backup.sqlite
+          docker compose exec -T aide python backup.py verify /data/test-backup.sqlite
+          docker compose exec -T aide python backup.py restore /data/test-backup.sqlite /data/test-restore.sqlite
+          docker compose exec -T aide python backup.py verify /data/test-restore.sqlite
       - if: failure()
         run: docker compose logs --tail 80
       - if: always()
