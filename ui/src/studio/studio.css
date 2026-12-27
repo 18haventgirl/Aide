@@ -3,7 +3,7 @@
 :root {
   --a-ink: #142642;
   --a-copy: #425674;
-  --a-muted: #62738d;
+  --a-muted: #576984;
   --a-blue: #2756e9;
   --a-tint: #edf3ff;
   --a-line: #e1e8f2;
@@ -118,7 +118,7 @@
 .a-reading button:hover { color: var(--a-blue); }
 .a-plot { position: relative; cursor: crosshair; color: var(--plot); margin: 14px 0 16px -4px; user-select: none; }
 .a-plot svg { display: block; max-width: 100%; }
-.a-plot text { fill: #687b95; font-size: 12px; }
+.a-plot text { fill: #5a6f8a; font-size: 12px; }
 .a-chart-label { position: absolute; transform: translateX(-50%); line-height: 28px; border-radius: 7px; padding: 0 10px; white-space: nowrap; background: #182d4a; color: white; font-size: 12px; box-shadow: 0 3px 8px #16366429; pointer-events: none; }
 .a-chart-foot { display: flex; align-items: center; gap: 20px; border-top: 1px solid #edf1f6; padding: 15px 0 17px; font-size: 13px; color: var(--a-muted); }
 .a-chart-foot span:first-child { margin-right: auto; }
@@ -161,7 +161,7 @@
 .a-ask form:focus-within { box-shadow: 0 0 0 3px #a9c0ff99; }
 .a-shell .a-ask input:focus-visible { outline: none; }
 .a-ask input { display: block; min-width: 0; padding: 5px 0; flex: 1; font-size: 14px; }
-.a-ask input::placeholder, .a-paper input::placeholder { color: #7585a0; }
+.a-ask input::placeholder, .a-paper input::placeholder { color: #65748b; }
 .a-ask form button { display: grid; place-items: center; width: 35px; height: 35px; border-radius: 10px; color: white; background: var(--a-blue); }
 .a-ask form button:hover:not(:disabled) { background: #1543cf; }
 .a-ask form button:disabled { background: #5278ef; }

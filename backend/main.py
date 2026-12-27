@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import mimetypes
 import os
 import sys
 from contextlib import asynccontextmanager, suppress
@@ -138,6 +139,13 @@ if agents_enabled():
 # performs containment checks. Only the SPA's own routes fall back to index.
 static_dir = Path(os.getenv("AIDE_STATIC_DIR", ROOT / "static")).resolve()
 if (static_dir / "index.html").is_file():
+    # Some Windows registry mappings serve .mjs as text/plain. Module workers
+    # require the correct media type, especially with nosniff enabled.
+    mimetypes.add_type("text/javascript", ".mjs")
+    mimetypes.add_type("text/javascript", ".js")
+    mimetypes.add_type("application/wasm", ".wasm")
+    mimetypes.add_type("text/css", ".css")
+
     @app.get("/", include_in_schema=False)
     @app.get("/login", include_in_schema=False)
     @app.get("/demo", include_in_schema=False)
