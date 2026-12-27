@@ -160,6 +160,23 @@ class PersistenceTests(unittest.TestCase):
             self.assertEqual(record.observed_at.date(), date(2026, 10, 6))
             self.assertEqual(record.details['人工修改字段'], ['姓名'])
 
+    def test_confirmation_starts_revision_history_once_and_is_atomic(self):
+        from service.services.health_record_service import HealthRecordService
+        args = (1, self.draft['id'], self.fields, date(2026, 10, 6))
+        with patch.object(HealthRecordService, '_history', side_effect=RuntimeError("failed")):
+            with self.assertRaises(RuntimeError):
+                self.service.confirm(*args)
+        self.assertEqual(self.service.get(1, self.draft['id'])['status'], 'review')
+        records = HealthRecordService(self.db)
+        self.assertEqual(records.list_records(1), [])
+        self.service.confirm(*args)
+        self.service.confirm(*args)
+        record, = records.list_records(1)
+        history = records.get_history(1, record.id)
+        self.assertEqual([(change['operation'], change['revision']) for change in history], [('created', 1)])
+        self.assertEqual(history[0]['after']['source'], 'document')
+        self.assertIsNone(records.get_history(2, record.id))
+
     def test_other_user_cannot_read_confirm_or_delete(self):
         for operation in [lambda: self.service.get(2, self.draft['id']),
                           lambda: self.service.confirm(2, self.draft['id'], self.fields, date.today()),

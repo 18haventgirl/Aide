@@ -6,6 +6,8 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 
 export function responseErrorMessage(value: unknown): string | undefined {
   if (!isRecord(value)) return undefined;
+  if (value.detail === 'revision_conflict') return '这条记录已被更新，请重新加载后再保存';
+  if (value.detail === 'idempotency_payload_conflict') return '保存内容发生变化，请重新保存';
   for (const key of ['message', 'error', 'detail']) {
     if (typeof value[key] === 'string' && value[key]) return value[key];
   }

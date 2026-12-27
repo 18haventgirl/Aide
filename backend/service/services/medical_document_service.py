@@ -13,6 +13,7 @@ from medical_parser.documents import extract_file, extract_text
 from medical_parser.extractor import extract_record
 from medical_parser.schema import FIELD_LABELS, ParserError
 from service.models.health_record import HealthRecord
+from service.services.health_record_service import HealthRecordService
 from service.models.medical_document import MedicalDocument
 
 
@@ -105,8 +106,7 @@ class MedicalDocumentService:
                                   time_precision="day", record_type="visit", title=f"{label} · {fields['hospital'] or row.filename}"[:200],
                                   summary=summary, details_json=json.dumps(details, ensure_ascii=False),
                                   source="document", confidence="user_confirmed", status="active")
-            session.add(record)
-            session.flush()
+            HealthRecordService.add_with_history(session, record)
             row.health_record_id = record.id
             row.reviewed_json = json.dumps({"fields": fields, "observed_date": observed_date.isoformat()}, ensure_ascii=False)
             row.status = "confirmed"

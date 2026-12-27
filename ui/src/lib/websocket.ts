@@ -140,7 +140,11 @@ export class WebSocketService {
     const { type, content } = message;
     switch (type) {
       case 'ai_response': case 'ai_thinking': case 'ai_finished': case 'chat_response':
-        this.emit(type, parseChatResponse(content)); break;
+        this.emit(type, parseChatResponse(content));
+        if (type === 'ai_finished' || (type === 'ai_response' && isRecord(content) && content.type === 'completion')) {
+          window.dispatchEvent(new Event('aide:health-records-changed'));
+        }
+        break;
       case 'connect': case 'connected':
         // A transport handshake alone does not mean backend initialization succeeded.
         this.reconnectAttempts = 0;

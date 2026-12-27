@@ -1,7 +1,7 @@
 import axios from 'axios';
 import type { AxiosInstance, AxiosError, AxiosResponse } from 'axios';
 import { API_ENDPOINTS, REQUEST_TIMEOUT } from '../lib/config';
-import type { LoginCredentials, AuthToken, HealthRecord, HealthRecordCreateRequest } from '../lib/types';
+import type { LoginCredentials, AuthToken, HealthRecord, HealthRecordCreateRequest, HealthRecordUpdateRequest, HealthRecordPage, HealthRecordChange } from '../lib/types';
 import type { Note, NoteCreateRequest, NoteUpdateRequest, Todo, TodoCreateRequest, TodoUpdateRequest, TodoStatsResponse } from '../lib/types';
 import type { StoredConversation, StoredMessage, UserList, SearchNote, NoteSearchRequest, ListParams, CurrentUserResponse } from '../lib/api-contracts';
 import type { ChatResponse } from '../lib/websocket';
@@ -16,6 +16,8 @@ export interface ApiResponse<T = unknown> {
   error?: string;
   code?: number;
 }
+
+export { ApiError as ApiRequestError } from '../lib/api-errors';
 
 // 分页响应类型
 export interface PaginatedResponse<T = unknown> {
@@ -169,9 +171,9 @@ function getErrorMessage(error: unknown): string {
 // 基础API服务类
 class ApiService {
   // 通用GET请求
-  async get<T>(url: string, params?: ListParams): Promise<ApiResponse<T>> {
+  async get<T>(url: string, params?: ListParams & { month?: string }, signal?: AbortSignal): Promise<ApiResponse<T>> {
     try {
-      const response = await apiClient.get(url, { params });
+      const response = await apiClient.get(url, { params, signal });
       return response.data;
     } catch (error) {
       throw this.handleError(error);
@@ -375,16 +377,22 @@ export const todoAPI = {
 };
 
 export const healthRecordAPI = {
-  async getRecords(userId: string, params?: { start_date?: string; end_date?: string; limit?: number }): Promise<ApiResponse<{ records: HealthRecord[]; daily_counts: Record<string, number>; total: number; user_id: number }>> {
-    return apiService.get(API_ENDPOINTS.HEALTH_RECORD.LIST(userId), params);
+  async getRecords(userId: string, params?: { start_date?: string; end_date?: string; limit?: number; offset?: number }, signal?: AbortSignal): Promise<ApiResponse<HealthRecordPage>> {
+    return apiService.get(API_ENDPOINTS.HEALTH_RECORD.LIST(userId), params, signal);
   },
-  async getRecord(userId: string, recordId: string): Promise<ApiResponse<HealthRecord>> {
-    return apiService.get(API_ENDPOINTS.HEALTH_RECORD.DETAIL(userId, recordId));
+  async getCalendar(userId: string, month: string, signal?: AbortSignal): Promise<ApiResponse<{ month: string; daily_counts: Record<string, number>; total: number }>> {
+    return apiService.get(API_ENDPOINTS.HEALTH_RECORD.CALENDAR(userId), { month }, signal);
+  },
+  async getRecord(userId: string, recordId: string, signal?: AbortSignal): Promise<ApiResponse<HealthRecord>> {
+    return apiService.get(API_ENDPOINTS.HEALTH_RECORD.DETAIL(userId, recordId), undefined, signal);
+  },
+  async getHistory(userId: string, recordId: string, signal?: AbortSignal): Promise<ApiResponse<{ history: HealthRecordChange[]; record_id: number }>> {
+    return apiService.get(API_ENDPOINTS.HEALTH_RECORD.HISTORY(userId, recordId), { limit: 100 }, signal);
   },
   async createRecord(userId: string, data: HealthRecordCreateRequest): Promise<ApiResponse<HealthRecord>> {
     return apiService.post(API_ENDPOINTS.HEALTH_RECORD.CREATE(userId), data);
   },
-  async updateRecord(userId: string, recordId: string, data: Partial<HealthRecordCreateRequest>): Promise<ApiResponse<HealthRecord>> {
+  async updateRecord(userId: string, recordId: string, data: HealthRecordUpdateRequest): Promise<ApiResponse<HealthRecord>> {
     return apiService.patch(API_ENDPOINTS.HEALTH_RECORD.UPDATE(userId, recordId), data);
   },
   async deleteRecord(userId: string, recordId: string): Promise<ApiResponse<{ id: number }>> {
