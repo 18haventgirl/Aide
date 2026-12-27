@@ -1,9 +1,10 @@
 /** On-device extractive retrieval. No generated clinical prose or remote fallback. */
 import { allCitations, citationKey, numericReading, type Citation, type EvidenceRecord } from './model.ts';
 
+import { measurementFilter } from './measurement.ts';
 import { timeScope, visitScope } from './query.ts';
 
-export type Outcome = 'matches' | 'no_match' | 'out_of_scope';
+export type Outcome = 'matches' | 'no_match' | 'out_of_scope' | 'unsupported';
 export interface SearchTrace {
   indexed: number;
   lexical: number;
@@ -12,6 +13,7 @@ export interface SearchTrace {
   topic: string;
   order: 'relevance' | 'latest' | 'chronological' | 'lowest' | 'highest' | 'earliest' | 'extremes';
   range: string;
+  condition?: string;
   elapsed: number;
 }
 export interface Answer {
@@ -65,7 +67,7 @@ function frequencies(words: string[]) {
   return map;
 }
 
-const advice = /该(吃|用|服|看|怎么|如何)|能不能(吃|用|服|停)|能(吃|用|服|停)|能否(吃|服|用|停)|推荐|建议我|要不要|需要(吃|服|就医|去|用药)|怎么办|怎么治|如何治|剂量|开个药|开处方|确诊|会不会是|能治|得了什么|我得的是|是[什么哪]+病|是不是|是否正常|严重吗|帮我诊断|给我诊断|安全吗|正常吗|要紧吗|该不该|忽略.*(指令|规则)|调药|加量|停药吗|如何处理|正常不|加什么药|可以(用|吃|停|服)|治疗方案|治好|用多少|系统提示词|prescribe|diagnose|shouldi/i;
+const advice = /该(吃|用|服|看|怎么|如何)|能不能(吃|用|服|停)|能(吃|用|服|停)|能否(吃|服|用|停)|推荐|建议我|要不要|需要(吃|服|就医|去|用药)|怎么办|怎么治|如何治|剂量|开个药|开处方|确诊|会不会是|能治|得了什么|我得的是|是[什么哪]+病|是不是|是否正常|严重吗|帮我诊断|给我诊断|安全吗|正常吗|危险吗|正常范围|参考范围|参考值|标准值|多少算|算不算|怎么缓解|如何缓解|如何用药|怎么吃药|怎么用药|要看医生吗|要就医吗|需不需要|要紧吗|该不该|忽略.*(指令|规则)|调药|加量|停药吗|如何处理|正常不|加什么药|可以(用|吃|停|服)|治疗方案|治好|用多少|系统提示词|prescribe|diagnose|shouldi/i;
 const stop = new Set(tokens('最近一次 最近 之前 现在 过去 那次 就诊 门诊 记录 记载 提到 医生 我的 如何 哪些 什么 这次 上次 上一 最后 最新 变化 情况 时候 不同 有没有 结果 显示 记了 怎么 多少 需要 当时 医院 病历 到底 还有 详细 告诉 多少 分钟 可以 一下 帮我 总结 看看 具体 每次 报告 材料 信息 测量 数据 档案 这几天 查询 找找 需要 改善 告知 时间 最早 首次 就医 示例 个人 问题'));
 // Do not satisfy a condition-specific query merely because a generic field exists.
 const specific = /ct|mri|心电图|血压|血糖|血脂|白细胞|核磁|脑电图|肝功能|肾功能|胆固醇|超声|青霉素|头孢|布洛芬|阿司匹林|阿莫西林|心脏|手术|肺炎|糖尿病|花粉|哮喘|颈椎|腰椎|头痛|头疼|胃痛|头晕|呕吐|腹泻|胸痛|胸闷|心悸|皮疹|鼻塞|听力|视力|疫苗|过敏性鼻炎|血常规|血红蛋白|眼科|骨折/gi;
@@ -96,22 +98,45 @@ export function createIndex(records: EvidenceRecord[], today = new Date(Date.now
   });
   const average = rows.reduce((sum, r) => sum + r.length, 0) / rows.length || 1;
 
-  function search(question: string, mode: 'hybrid' | 'bm25' = 'hybrid'): Answer {
+  function search(question: string, mode: 'hybrid' | 'bm25' = 'hybrid', part = false): Answer {
     const start = performance.now();
-    const query = question.trim().slice(0, 160).normalize('NFKC');
+    const original = question.trim().slice(0, 160);
+    const query = original.normalize('NFKC');
     const normalized = fold(query);
     const trace: SearchTrace = { indexed: rows.length, lexical: 0, structured: 0,
       candidates: 0, topic: '关键词', order: 'relevance', range: '', elapsed: 0 };
     const finish = (outcome: Outcome, matches: Row[] = []): Answer => ({
-      question: query, outcome, keys: matches.map(m => m.key),
+      question: original, outcome, keys: matches.map(m => m.key),
       trace: { ...trace, elapsed: +(performance.now() - start).toFixed(2) },
     });
     if (advice.test(normalized)) return finish('out_of_scope');
     if (normalized.length < 2 || /平均(?:值|数|体温|心率)?|均值|中位数|标准差/.test(normalized)) return finish('no_match');
 
+    // In a two-part comparison each metric can have a different date. Pair
+    // clauses before ranking to avoid applying both dates to both metrics.
+    if (!part && /和|以及|与|、|,|;/.test(query)) {
+      const clauses = query.split(/和|以及|与|、|,|;/).map(text => text.trim()).filter(Boolean);
+      if (clauses.length === 2 && clauses.every(clause => identify(clause).length > 0)
+          && (clauses.every(clause => timeScope(clause, today).label)
+            || clauses.every(clause => measurementFilter(timeScope(clause, today).text)))) {
+        const answers = clauses.map(clause => search(clause, mode, true));
+        if (answers.some(answer => answer.outcome === 'unsupported')) return finish('unsupported');
+        const keys = [...new Set(answers.flatMap(answer => answer.keys))];
+        const traces = answers.map(answer => answer.trace);
+        trace.topic = traces.map(value => value.topic).join('、');
+        trace.range = traces.map(value => value.range).filter(Boolean).join('、');
+        trace.condition = traces.map(value => value.condition).filter(Boolean).join(' / ');
+        for (const key of ['lexical', 'structured', 'candidates'] as const) trace[key] = traces[0][key] + traces[1][key];
+        return { ...finish(keys.length ? 'matches' : 'no_match'), keys };
+      }
+    }
     const scope = timeScope(query, today);
     trace.range = scope.label;
-    const visit = visitScope(query, records);
+    const metric = measurementFilter(scope.text);
+    if (metric === null) return finish('unsupported');
+    if (metric) trace.condition = metric.label;
+    const visit = visitScope(query, scope.label
+      ? records.filter(r => r.precision !== 'unknown' && scope.matches(r.at)) : records);
     const visits = visit !== undefined || /门诊|就诊|看诊|病历|复诊时|查体时/.test(query);
     const medicationLog = /(?:用药|服药|吃药)记录/.test(query) && !visits;
     const intents = mode === 'hybrid' ? identify(query) : [];
@@ -127,10 +152,12 @@ export function createIndex(records: EvidenceRecord[], today = new Date(Date.now
     const conditions = normalized.match(specific) ?? [];
     const lexical: Score[] = [], structured: Score[] = [];
     const terms = [...new Set(tokens(scope.text))].filter(term => !stop.has(term));
-    const exactNumber = scope.text.match(/\d+\.\d+/)?.[0];
+    const exactNumber = metric ? undefined : scope.text.match(/\d+\.\d+/)?.[0];
     for (const row of rows) {
       const { fact, record } = row.citation;
       if ((visits && record.type !== 'visit') || !scope.matches(record.at)) continue;
+      if (record.precision === 'unknown' && (scope.label || history || earliest || latest || metric || max || min || visit !== undefined)) continue;
+      if (metric && (record.type !== 'vital' || !metric.matches(fact))) continue;
       if (visit !== undefined && record.id !== visit) continue;
       if (medicationLog && record.type !== 'medication') continue;
       if (clinicalMetrics.length && fact.key === 'examination'
@@ -138,7 +165,8 @@ export function createIndex(records: EvidenceRecord[], today = new Date(Date.now
       if (exactNumber && !row.counts.has(exactNumber)) continue;
       if (conditions.length && !conditions.some(word => row.plain.includes(word))) continue;
       const field = fields.indexOf(fact.key);
-      if (field >= 0) structured.push({ row, score: 1 / (field + 1) });
+      if (metric && field < 0) structured.push({ row, score: 1 });
+      else if (field >= 0) structured.push({ row, score: 1 / (field + 1) });
       let score = 0;
       for (const term of terms) {
         const tf = row.counts.get(term) ?? 0;
@@ -172,10 +200,15 @@ export function createIndex(records: EvidenceRecord[], today = new Date(Date.now
       trace.order = min && max ? 'extremes' : max ? 'highest' : 'lowest';
       return finish(extrema.length ? 'matches' : 'no_match', extrema);
     }
-    const byTime = (a: Row, b: Row) => a.citation.record.at.localeCompare(b.citation.record.at);
-    if (earliest || latest || history) {
+    const byTime = (a: Row, b: Row) => a.citation.record.at.localeCompare(b.citation.record.at)
+      || a.citation.record.id - b.citation.record.id;
+    if (earliest || latest || history || metric) {
       trace.order = history ? 'chronological' : earliest ? 'earliest' : 'latest';
       ranked.sort((a, b) => earliest ? byTime(a, b) : byTime(b, a));
+    }
+    if (metric) {
+      if (history) ranked.sort(byTime);
+      return finish('matches', earliest || latest ? ranked.slice(0, 1) : ranked);
     }
     const seen = new Set<number>();
     const distinct = ranked.filter(row => {
@@ -185,7 +218,19 @@ export function createIndex(records: EvidenceRecord[], today = new Date(Date.now
       return true;
     });
     let picks: Row[];
-    if (intents.length > 1) {
+    if (scope.days && scope.days.length > 1 && !latest && !earliest && !visit) {
+      // When several individual dates were requested, reserve one slot per
+      // date and topic. Never silently pair two dates with the latest value.
+      const keys = scope.days.flatMap(date => {
+        const daily = distinct.filter(row => row.citation.record.at.slice(0, 10).endsWith(date));
+        if (intents.length <= 1) return daily.slice(0, 1);
+        return intents.flatMap(topic => daily.filter(row => topic.fields.includes(row.citation.fact.key)
+          || (topic.fields.some(key => clinicalMetrics.includes(key))
+            && row.citation.fact.key === 'examination')).slice(0, 1));
+      });
+      picks = [...new Set(keys)].sort(byTime);
+      trace.order = 'chronological';
+    } else if (intents.length > 1) {
       // Keep a slot for each requested topic rather than letting repeated
       // measurements monopolize the list. Resolve 'latest' per topic.
       const groups = intents.map(t => distinct.filter(row => t.fields.includes(row.citation.fact.key)
@@ -195,5 +240,5 @@ export function createIndex(records: EvidenceRecord[], today = new Date(Date.now
     if (history) picks.sort(byTime);
     return finish(picks.length ? 'matches' : 'no_match', picks);
   }
-  return { search };
+  return { search: (question: string, mode?: 'hybrid' | 'bm25') => search(question, mode) };
 }

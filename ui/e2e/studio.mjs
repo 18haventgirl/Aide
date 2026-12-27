@@ -87,6 +87,16 @@ try {
     await click('提交问题');
     await visible(page.getByRole('heading', { name: q, exact: true }));
   };
+  await click('体温筛选');
+  await visible(page.getByRole('button', {name:'体温筛选', pressed:true}));
+  await visible(page.getByText('找到 4 条相关记录'));
+  await visible(page.getByText('数值筛选 · 体温 > 37.5 ℃'));
+  await screenshot('filtered');
+  await search('体温 ≥ 36.0℃');
+  await visible(page.getByText('找到 14 条相关记录'));
+  await click('查看其余 9 条记录');
+  assert.equal(await page.locator('.a-results li').count(), 14);
+  await click('收起');
   await search('体温最高是哪天');
   await visible(button(/11\/04.*38.4/));
   await search('2026年11月9日就诊记录');
@@ -129,7 +139,10 @@ try {
   log('Mobile layout and transient, editable sample import');
   for (const width of [320, 390, 768, 1024, 1280]) await fits(width, 844);
   await fits(390, 844);
-  await click('健康概览');
+  await click('打开菜单');
+  await click('重置示例', dialog);
+  await click('恢复初始示例', dialog);
+  await hidden(dialog);
   await visible(page.getByText('找到 3 条相关记录'));
   await screenshot('mobile');
   await accessibility('mobile');

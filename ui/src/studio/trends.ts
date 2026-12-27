@@ -8,7 +8,7 @@ export interface Point extends Citation { position: number; value: number; sameD
 export function readings(records: EvidenceRecord[], metric: Metric) {
   const byDay = new Map<string, Point>();
   for (const record of records) {
-    if (record.type !== 'vital') continue;
+    if (record.type !== 'vital' || record.precision === 'unknown') continue;
     const fact = getFact(record, metric);
     if (!fact) continue;
     const value = numericReading(fact);

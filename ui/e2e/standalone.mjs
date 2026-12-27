@@ -30,6 +30,8 @@ try {
   await click(/检索过程/);
   await visible(page.getByText('Web Worker', { exact: true }));
   await click(/检索过程/);
+  await click('体温筛选');
+  await visible(page.getByText('找到 4 条相关记录'));
   await click('过敏史');
   await click(/11\/08.*人工更正/);
   assert.match(await dialog.locator('[data-cited="true"]').innerText(), /自述花粉过敏/);

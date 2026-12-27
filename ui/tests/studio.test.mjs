@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import sample from '../src/studio/demo.json' with { type: 'json' };
 import { evaluate } from '../eval/evaluate.mjs';
+import { verifyCalendar } from '../eval/calendar.mjs';
 import { allCitations, citationKey, compareFields, getFact, displayFact } from '../src/studio/model.ts';
 import { suggestPins, resolvePins, toMarkdown } from '../src/studio/checklist.ts';
 import { axis, period, readings } from '../src/studio/trends.ts';
@@ -170,4 +171,40 @@ test('chart scale includes all points for flat, narrow and non-round ranges', ()
       assert(values.every(n => ratio(n) >= 0 && ratio(n) <= 1));
     }
   }
+});
+
+test('generated archives across calendar boundaries obey all numeric predicates', () => {
+  assert.deepEqual(verifyCalendar(), { archives: 24, checks: 336 });
+});
+
+test('multi-day scopes, mobile shorthand and mixed metric clauses keep the intended dates', () => {
+  assert.deepEqual(index.search('昨天的体温和今天的心率').keys, ['814:1:temperature_c', '815:1:pulse_bpm']);
+  assert.deepEqual(index.search('今天和昨天的体温和心率').keys.sort(),
+    ['814:1:pulse_bpm', '814:1:temperature_c', '815:1:pulse_bpm', '815:1:temperature_c']);
+  assert.equal(find('今年11月3日至8日的最高心率')[0].record.id, 804);
+  assert.equal(find('上周五的心率')[0].record.id, 806);
+  assert.equal(find('11月5日至11月15日第一次就诊主诉')[0].record.id, 8);
+  assert.equal(find('11月31日到12月1日体温').length, 0);
+  // With no year, a range that wraps December ends in the reference year.
+  assert.deepEqual(find('12月1日到11月2日的体温').map(c => c.record.id), [802]);
+  assert.equal(find('2026年12月1日到2026年11月2日的体温').length, 0);
+  assert.equal(find('11月4日之前的最高体温')[0].record.id, 803);
+  assert.equal(find('11月14日之后的体温')[0].record.id, 815);
+  assert.deepEqual(find('11月3日、4日的体温').map(c => c.record.id), [803, 804]);
+  assert.equal(find('上月体温').length, 0);
+});
+
+test('typed measurement conditions respect boundaries and abstain on ambiguous units', () => {
+  assert.equal(index.search('哪些体温超过 37.5 ℃？').question, '哪些体温超过 37.5 ℃？');
+  assert.deepEqual(find('哪些体温超过37.5度').map(c => c.record.id), [807,805,804,803]);
+  assert.equal(find('11月2日体温超过37.5度').length, 0);
+  assert.equal(find('11月2日体温至少37.5度').length, 1);
+  assert.equal(find('心率是80次/分')[0].record.id, 810);
+  assert.equal(find('最近七天体温高于 37.0°C')[0].record.id, 810);
+  assert.equal(find('体温>=38°C').length, 2);
+  assert.equal(find('体温在37到38度之间').length, 6);
+  assert.equal(index.search('体温高于37或低于36').outcome, 'unsupported');
+  assert.equal(index.search('体温大于99°F').outcome, 'unsupported');
+  assert.equal(index.search('心率正常范围是多少').outcome, 'out_of_scope');
+  assert.equal(index.search('体温超过38应该怎么治疗').outcome, 'out_of_scope');
 });

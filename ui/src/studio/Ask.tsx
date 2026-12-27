@@ -8,6 +8,7 @@ import { Wave } from './Wave';
 
 const examples = [
   ['咳嗽变化', '这几次就诊，咳嗽有什么变化？'],
+  ['体温筛选', '哪些体温超过 37.5 ℃？'],
   ['上次医嘱', '最近一次的医嘱是什么？'],
   ['过敏史', '过敏史有变化吗？'],
 ];
@@ -27,6 +28,7 @@ export function Ask({ records, demo, citations, inspect }: {
   const [reply, setReply] = useState<{ answer: Answer; threaded: boolean; records: EvidenceRecord[] }>();
   const [sample, setSample] = useState(demo);
   const [open, setOpen] = useState(false);
+  const [expanded, expand] = useState(false);
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -45,6 +47,7 @@ export function Ask({ records, demo, citations, inspect }: {
     question.current = normalized;
     setDraft('');
     setOpen(false);
+    expand(false);
     setSample(false);
     setBusy(true);
     engine.current.search(normalized);
@@ -78,10 +81,11 @@ export function Ask({ records, demo, citations, inspect }: {
             <small>{sample ? '示例提问' : '你的问题'}</small>
             <h3>{answer.question}</h3>
             {answer.trace.range && <small>检索日期 · {answer.trace.range}</small>}
+            {answer.trace.condition && <small>数值筛选 · {answer.trace.condition}</small>}
           </div>
           {matches.length ? <>
             <div className="a-answer-count"><span>找到 {matches.length} 条相关记录</span><span>{orders[answer.trace.order]}</span></div>
-            <ol className="a-results">{matches.map((item, i) =>
+            <ol className="a-results">{(expanded ? matches : matches.slice(0, 5)).map((item, i) =>
               <li key={citationKey(item)}>
                 <button onClick={() => inspect(item)}>
                   <span className="a-number">{i + 1}</span>
@@ -93,9 +97,11 @@ export function Ask({ records, demo, citations, inspect }: {
                   <ArrowRight className="a-open-hit" size={16} />
                 </button>
               </li>)}</ol>
+            {matches.length > 5 && <button className="a-link" aria-expanded={expanded}
+              onClick={() => expand(value => !value)}>{expanded ? '收起' : '查看其余 ' + (matches.length - 5) + ' 条记录'}</button>}
           </> : <div className="a-empty a-no-answer">
-            <FileSearch /><h3>{answer.outcome === 'out_of_scope' ? '这里只能查找已有记录' : '没有找到匹配的记录'}</h3>
-            <p>{answer.outcome === 'out_of_scope' ? '无法提供诊断或用药建议。可以试着查找上次就诊的医嘱。' : '试试病历里的关键词或具体日期。没有匹配结果并不代表没有发生。'}</p>
+            <FileSearch /><h3>{answer.outcome === 'out_of_scope' ? '这里只能查找已有记录' : answer.outcome === 'unsupported' ? '请拆分筛选条件' : '没有找到匹配的记录'}</h3>
+            <p>{answer.outcome === 'out_of_scope' ? '无法提供诊断或用药建议。可以试着查找上次就诊的医嘱。' : answer.outcome === 'unsupported' ? '可以试试“体温高于 37.5 度”或“上周心率低于 80”。' : '试试病历里的关键词或具体日期。没有匹配结果并不代表没有发生。'}</p>
             <button className="a-link" onClick={() => { setDraft(answer.question); input.current?.focus(); }}>修改问题</button>
           </div>}
         </> : busy ? <p className="a-status" role="status">正在检索档案…</p> :
