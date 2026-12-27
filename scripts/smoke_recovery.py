@@ -9,6 +9,7 @@ import ssl
 
 ORIGIN = "https://localhost:8443"
 ACCOUNT = "ci-user"
+PREFERENCE = {"body": "演练前准备提纲", "category": "preference", "enabled": True, "pinned": False}
 SAMPLE = {"observed_at": "2026-11-04T07:15:00+08:00", "title": "虚构恢复测试",
           "record_type": "vital", "details": {"temperature_c": 37.2}, "idempotency_key": "drill-v1"}
 
@@ -25,6 +26,9 @@ def request(conn, path, *, payload=None, headers=None, expected=200):
 
 
 def check_record(conn, headers):
+    reply, body = request(conn, "/api/assistant", headers=headers)
+    assert reply["Cache-Control"] == "no-store"
+    assert [m["body"] for m in json.loads(body)["memories"]] == [PREFERENCE["body"]]
     reply, body = request(conn, "/api/evidence", headers=headers)
     assert reply["Cache-Control"] == "no-store"
     rows = json.loads(body)["data"]["records"]
@@ -40,10 +44,11 @@ def seed(credentials):
         headers = {"Authorization": "Bearer " + session["access_token"]}
         uid = session["user_info"]["user_id"]
         request(conn, f"/api/health-records/{uid}", payload=SAMPLE, headers=headers)
+        request(conn, "/api/assistant/memories", payload=PREFERENCE, headers=headers)
         check_record(conn, headers)
         # Leave an active session in the source. Snapshot verification rejects
         # any carried-over session even before we start the restored service.
-        print("PASS  Recreated container retained its account and accepted one sample measurement.")
+        print("PASS  Recreated container retained its account and accepted a memory and a measurement.")
     finally:
         conn.close()
 
@@ -56,8 +61,12 @@ def verify(credentials, ca_file):
     try:
         headers, body = request(conn, "/workspace")
         assert b'id="root"' in body and "frame-ancestors 'none'" in headers["Content-Security-Policy"]
+        media, art = request(conn, "/aide-dawn.webp")
+        assert media.get_content_type() == "image/webp"
+        assert art[:4] == b"RIFF" and art[8:12] == b"WEBP"
         request(conn, "/docs", expected=404)
         request(conn, "/api/evidence", expected=401)
+        request(conn, "/api/assistant", expected=401)
         request(conn, "/api/auth/login", payload=credentials, headers={"Origin": "https://other.invalid"}, expected=403)
         headers, body = request(conn, "/api/auth/login", payload=credentials, headers={"Origin": ORIGIN})
         assert "access_token" not in json.loads(body)["data"]
@@ -68,6 +77,7 @@ def verify(credentials, ca_file):
         check_record(conn, browser)
         request(conn, "/api/auth/logout", payload={}, headers=browser)
         request(conn, "/api/evidence", headers=browser, expected=401)
+        request(conn, "/api/assistant", headers=browser, expected=401)
         print("PASS  Trusted HTTPS, origin checks, protected cookies, restored data and logout.")
     finally:
         conn.close()
