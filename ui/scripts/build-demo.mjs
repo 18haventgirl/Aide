@@ -21,7 +21,7 @@ const worker = await build({ ...config, entryPoints: ['src/studio/search.worker.
 const page = await build({
   ...config, entryPoints: ['src/standalone.tsx'], jsx: 'automatic',
   define: {
-    'process.env.NODE_ENV': '"production"', 'import.meta.url': 'location.href',
+    'process.env.NODE_ENV': '"production"', 'import.meta.url': 'location.href', 'import.meta.env.DEV': 'false',
     __AIDE_INLINE_WORKER__: JSON.stringify(worker.outputFiles[0].text),
     __AIDE_INLINE_LOGO__: JSON.stringify(logo),
   },
