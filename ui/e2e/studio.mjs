@@ -192,8 +192,18 @@ try {
   await screenshot('today-empty');
   await accessibility('today-empty');
   assert(!requests.includes('/api/evidence'), 'Do not load the health archive into today');
+  await page.getByLabel('告诉 Aide 你的想法').fill('工作日晚上八点半有 30 分钟。');
+  await click('记下来');
+  await click('习惯', dialog);
+  await click('保存记忆', dialog);
+  await hidden(dialog);
+  await visible(page.getByText('工作日晚上八点半有 30 分钟。', { exact: true }));
   await page.getByLabel('告诉 Aide 你的想法').fill('先写提纲，然后准备演示，最后排练');
   await click('拆成计划');
+  await click('填入时段', dialog);
+  assert.equal(await dialog.getByLabel('每天从几点开始').inputValue(), '20:30');
+  assert.equal(await dialog.getByLabel('每天可用（分钟）').inputValue(), '30');
+  assert(await dialog.getByLabel('只排周一至周五').isChecked());
   assert.equal(await button('AI 拆解', dialog).count(), 0);
   await click('快速拆分', dialog);
   await click('预览时间表', dialog);

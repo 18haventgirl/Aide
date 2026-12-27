@@ -83,19 +83,51 @@ export function activeRefs(items: Memory[], selected: MemoryRef[]) {
   return selected.filter(ref => active.get(ref.key) === ref.version).slice(0, 4);
 }
 
+type WindowHint = Partial<Pick<Schedule, 'minutes' | 'clock' | 'weekdays'>>;
+
+function windowIn(raw: string): WindowHint {
+  const text = raw.normalize('NFKC').replace(/\s+/g, '').replace(/(十一|十二|[一二两三四五六七八九十])(?=点)/g,
+    m => String(({ 十一: 11, 十二: 12, 两: 2 } as Record<string, number>)[m] ?? '零一二三四五六七八九十'.indexOf(m)));
+  const hint: WindowHint = {};
+  const amount = /(?:每[天晚日晨早次]|一天|每天最多|每日最多|每天可用|每天有|每天能腾出|每天最多腾出|每个工作日|留出|专注|可用|空出|腾出|有)(?:可用|空出|安排|学习|练习|约|最多|能用)?(\d{1,3}|半|一|两)(分钟|分|小时)/.exec(text);
+  if (amount) {
+    const unit = amount[2] === '小时' ? 60 : 1;
+    const n = ({ 半: .5, 一: 1, 两: 2 }[amount[1]] ?? Number(amount[1])) * unit;
+    if (Number.isInteger(n)) hint.minutes = n;
+  }
+  const time = /(早上|早晨|上午|中午|下午|晚上|每晚|每天|每天早上|每天晚上)?(?<!\d)(\d{1,2})(?:点(半|\d{1,2})?|:(\d{2}))/.exec(text);
+  if (time) {
+    let hour = Number(time[2]);
+    if (/下午|晚/.test(time[1] ?? '') && hour < 12) hour += 12;
+    const minute = time[3] === '半' ? 30 : Number(time[3] ?? time[4] ?? 0);
+    if (hour < 24 && minute < 60) hint.clock = two(hour) + ':' + two(minute);
+  }
+  if (/工作日|周一[至到]周五|周末休息/.test(text)) hint.weekdays = true;
+  return hint;
+}
+
+/** Explicitly copy a routine into the form. This never selects it for the provider. */
+export function routineChoices(items: Memory[], schedule: Schedule) {
+  return items.flatMap(memory => {
+    if (!memory.enabled || !['routine', 'preference'].includes(memory.category)) return [];
+    if (/不[想能希望要宜可]|没[有空]|避免|不要|不安排|除外|别在|请勿|无法|不能|尽量避开|取消|仅周末|只在周末/.test(memory.body)) return [];
+    const hint = windowIn(memory.body);
+    if (!hint.clock && !hint.minutes) return [];
+    const next = { ...schedule, ...hint };
+    if (checkSchedule(next)) return [];
+    const same = next.clock === schedule.clock && next.minutes === schedule.minutes && next.weekdays === schedule.weekdays;
+    return [{ memory, next, same }];
+  }).slice(0, 3);
+}
+
 export function suggestedSchedule(now: string, goal: string): Schedule {
   const text = goal.normalize('NFKC').replaceAll(' ', '');
   const today = now.slice(0, 10);
   const start = addDays(today, /后天(开始|起)/.test(text) ? 2 : /明天(开始|起)/.test(text) ? 1 : 0);
-  const amount = /(?:每[天晚日晨早]|一天|每天最多|每日最多|每天可用|每天有|每天能腾出|每天最多腾出)(?:可用|空出|安排|学习|练习|约)?(\d{1,3}|半|一|两)(分钟|分|小时)/.exec(text);
-  const unit = amount?.[2] === '小时' ? 60 : 1;
-  const n = amount ? ({ 半: .5, 一: 1, 两: 2 }[amount[1]] ?? Number(amount[1])) * unit : 45;
-  const minutes = Math.min(240, Math.max(15, n));
-  const time = /(早上|早晨|上午|中午|下午|晚上|每晚|每天|每天早上|每天晚上)?(?<!\d)(\d{1,2})(?:点(半|\d{1,2})?|:(\d{2}))/.exec(text);
-  let hour = time ? Number(time[2]) : /早晨|早上|上午/.test(text) ? 8 : 19;
-  if (time && /下午|晚/.test(time[1] ?? '') && hour < 12) hour += 12;
-  const minute = time?.[3] === '半' ? 30 : Number(time?.[3] ?? time?.[4] ?? 0);
-  const clock = hour < 24 && minute < 60 && hour * 60 + minute + minutes < 1440 ? two(hour) + ':' + two(minute) : '19:00';
+  const prefs = windowIn(text);
+  const minutes = Math.max(15, Math.min(240, prefs.minutes ?? 45));
+  const preferred = prefs.clock ?? (/早晨|早上|上午/.test(text) ? '08:00' : '19:00');
+  const clock = Number(preferred.slice(0, 2)) * 60 + Number(preferred.slice(3)) + minutes < 1440 ? preferred : '19:00';
   let deadline: string | null = null;
   const end = /(下|本|这)?(?:周|星期)([一二三四五六日天])(?:前|之?内|截止|结束|完成|要|之前)/.exec(text);
   if (end) {
@@ -105,7 +137,7 @@ export function suggestedSchedule(now: string, goal: string): Schedule {
   } else if (/明天(?:之?前|截止|完成)/.test(text)) deadline = addDays(today, 1);
   else if (/今天(?:之?前|截止|完成|内)/.test(text)) deadline = today;
   else if (/一周内|用一周/.test(text)) deadline = addDays(start, 6);
-  return { start, clock, minutes, weekdays: /(?:只|仅|每个)?工作日|周一到周五|周末休息/.test(text), deadline };
+  return { start, clock, minutes, weekdays: prefs.weekdays ?? false, deadline };
 }
 
 export function checkSchedule(s: Schedule) {

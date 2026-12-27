@@ -1,13 +1,14 @@
-import { useState } from 'react';
-import { ArrowLeft, ArrowRight, Bell, BellOff, CalendarClock, Check, ChevronRight, Circle, CircleCheck, Clock3, ExternalLink, FilePenLine, FileText, History, ListChecks, LoaderCircle, Plus, RotateCcw, Sparkles, Trash2, Undo2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { toApiError } from '../lib/api-errors';
+import { ArrowLeft, ArrowRight, Bell, BellOff, CalendarClock, Check, ChevronRight, Circle, CircleCheck, Clock3, ExternalLink, FilePenLine, FileText, History, ListChecks, Plus, RotateCcw, Sparkles, Trash2, Undo2 } from 'lucide-react';
 import type { ModelTarget } from '../studio/Navigation';
 import { Modal } from '../studio/Reader';
 import { personalApi, useOperation } from './api';
 import { activeRefs, dateTime, examples, interval, stepInput, type Manage, type Memory, type MemoryRef, type Plan, type Step } from './domain';
-import { Destination, type PlanRequest } from './Planner';
+import { Destination, Generating, type PlanRequest } from './Planner';
 import { MemoryPicker, type MemoryRequest } from './Memory';
 
-export type Request = PlanRequest | MemoryRequest | { kind: 'delivery'; plan: Plan; step: Step } |
+export type Request = PlanRequest | MemoryRequest | { kind: 'delivery' | 'note'; plan: Plan; step: Step } |
   { kind: 'confirm'; plan: Plan; action: 'delete' | 'undo' };
 
 export type Actions = {
@@ -104,7 +105,7 @@ function Detail({ plan, actions, now }: { plan: Plan; actions: Actions; now: str
               {!draft && <div className="pa-row pa-step-actions">
                 {!step.removed && <button className="pa-plain" disabled={actions.busy} onClick={() => actions.complete(plan, step)}>
                   {step.done ? <><RotateCcw size={15} />重新打开</> : <><Circle size={15} />标为完成</>}</button>}
-                {step.note_id ? <button className="pa-plain" onClick={actions.records}><FileText size={15} />查看笔记<ExternalLink size={13} /></button>
+                {step.note_id ? <button className="pa-plain" onClick={() => actions.edit({ kind: 'note', plan, step })}><FileText size={15} />查看笔记<ExternalLink size={13} /></button>
                   : step.delivered ? <small>笔记已移除</small> :
                     !step.done && !step.removed && <button className="pa-plain" onClick={() => actions.edit({ kind: 'delivery', plan, step })}>
                       <FilePenLine size={15} />起草笔记</button>}
@@ -150,6 +151,26 @@ export function ConfirmPlan({ plan, action, close, saved }: {
   </Modal>;
 }
 
+export function LinkedNote({ plan, step, close, records }: {
+  plan: Plan; step: Step; close: () => void; records: () => void;
+}) {
+  const [note, setNote] = useState<{ title: string; body: string }>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    personalApi.linkedNote(plan, step, controller.signal).then(data => {
+      if (!controller.signal.aborted) setNote(data);
+    }).catch(e => { if (!controller.signal.aborted) setError(toApiError(e).message); });
+    return () => controller.abort();
+  }, [plan, step]);
+  return <Modal title={note?.title ?? '查看笔记'} subtitle={plan.title + ' · 第 ' + (step.position + 1) + ' 步'} wide close={close}
+    footer={<><button className="a-btn" onClick={close}>返回计划</button>
+      <button className="a-btn" onClick={() => { close(); records(); }}>前往我的记录<ArrowRight size={15} /></button></>}>
+    {error ? <p className="pa-warn" role="alert">{error}</p> : note ?
+      <article className="pa-note-body">{note.body}</article> : <p role="status">正在读取笔记…</p>}
+  </Modal>;
+}
+
 export function Delivery({ plan, step, items, target, close, saved }: {
   plan: Plan; step: Step; items: Memory[]; target?: ModelTarget; close: () => void; saved: (notice: string) => void;
 }) {
@@ -172,13 +193,13 @@ export function Delivery({ plan, step, items, target, close, saved }: {
     footer={<div className="pa-footer">
       {error && <p role="alert" className="pa-warn">{error}</p>}
       <div className="pa-between">
-        {generating ? <button className="a-btn" onClick={stop}><LoaderCircle size={15} className="animate-spin" />停止起草</button> :
+        {generating ? <Generating stop={stop} /> :
           target ? <button className="a-btn" disabled={!!busy || !!suggested} onClick={generate}><Sparkles size={15} />AI 起草</button> :
             <button className="pa-plain" disabled={!!busy} onClick={close}>取消</button>}
-        <button className="a-btn a-primary" disabled={!!busy || !!suggested || !title.trim() || !body.trim()} onClick={() => run('save', async () => {
+        {!generating && <button className="a-btn a-primary" disabled={!!busy || !!suggested || !title.trim() || !body.trim()} onClick={() => run('save', async () => {
           await personalApi.act(plan, step, { operation: 'deliver', title: title.trim(), body: body.trim() });
           saved('笔记已保存，关联待办已完成。');
-        })}><Check size={15} />保存为笔记并完成</button>
+        })}><Check size={15} />保存为笔记并完成</button>}
       </div>
     </div>}>
     <fieldset disabled={!!busy} className="pa-form">

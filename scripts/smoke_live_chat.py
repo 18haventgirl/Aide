@@ -41,8 +41,8 @@ async def read_event(ws):
     return event
 
 
-async def turn(ws, prompt, stage, cid=None, *, cancel=False):
-    metadata = {"mode": "general"}
+async def turn(ws, prompt, stage, cid=None, *, cancel=False, memories=None):
+    metadata = {"mode": "general"} if memories is None else {"mode": "text", "memories": memories}
     if cid:
         metadata["conversation_id"] = cid
     started, first, parts = time.monotonic(), None, []
@@ -134,6 +134,71 @@ async def exercise(base, service, profile):
     print("PASS live chat workflow", flush=True)
 
 
+async def personal_journey(base, service, profile):
+    """Three synthetic, tool-free calls. All writes go to a disposable account."""
+    username, password = "isolated-planning-test", secrets.token_urlsafe(24)
+    service.create_account(username, password)
+    headers = {"Origin": base, "X-Aide-Session": "cookie"}
+    async with httpx.AsyncClient(base_url=base, headers=headers, timeout=100, trust_env=False) as http:
+        login = await http.post("/api/auth/login", json={"username": username, "password": password})
+        login.raise_for_status()
+        uid = login.json()["data"]["user_info"]["user_id"]
+        caps = (await http.get("/api/capabilities")).json()
+        target = caps.get("textChatTarget")
+        require(target and caps.get("chatTarget") == profile.describe(), "text target")
+        root = "/api/assistant"
+        marker = "星帆" + secrets.token_hex(3)
+        saved = await http.post(root + "/memories", json={
+            "category": "context", "body": "我正在筹备分享，项目代号是" + marker + "。我喜欢先写提纲。",
+            "version": 0, "enabled": True, "pinned": False, "source": "manual",
+        })
+        saved.raise_for_status()
+        refs = [{key: saved.json()[key] for key in ("key", "version")}]
+        async with connect(base.replace("http:", "ws:") + "/ws", origin=base, proxy=None,
+                           additional_headers={"Cookie": "aide_session=" + http.cookies["aide_session"]}) as ws:
+            require((await read_event(ws))["type"] == "connect", "personal welcome")
+            response, answer = await turn(ws, "只用我选择的背景信息回答，我的项目代号是什么？只输出代号。",
+                                          "personal-memory", memories=refs)
+            require(marker.lower() in answer.lower() and not response.get("write_receipts"), "selected memory")
+
+        prompt = {"goal": "为同学准备一场五分钟的项目分享，拆成三个步骤，先准备提纲。",
+                  "minutes": 45, "target_revision": target["revision"]}
+        async def compose(purpose, **fields):
+            start = time.monotonic()
+            res = await http.post(root + "/compose", json={**prompt, "purpose": purpose, **fields})
+            print(f"TEST personal-{purpose} http={res.status_code} total={time.monotonic()-start:.2f}s", flush=True)
+            require(res.status_code == 200, purpose + " rejected")
+            return res.json()
+
+        draft = await compose("plan", memories=refs)
+        require(2 <= len(draft["steps"]) <= 7, "step count")
+        account = (await http.get(root)).json()
+        require(not account["plans"] and not account["standalone"], "premature plan write")
+        spec = {**draft, "source": "ai", "goal": prompt["goal"],
+                "schedule": {"start": account["now"][:10], "minutes": 45, "clock": "19:00", "weekdays": False}}
+        preview = await http.post(root + "/preview", json=spec)
+        preview.raise_for_status()
+        route = root + "/plans/" + secrets.token_hex(16)
+        commit = {"plan": spec, "version": 0, "preview": preview.json()["preview"], "activate": True}
+        plan = (await http.put(route, json=commit)).json()
+        repeated = (await http.put(route, json=commit)).json()
+        require(plan["steps"] == repeated["steps"], "write replay")
+        step = plan["steps"][0]
+        note = await compose("note", step=draft["steps"][0], memories=[])
+        require(bool(note["body"].strip()), "empty note")
+        require(not (await http.get(f"/api/notes/{uid}")).json()["data"]["data"], "premature note")
+        receipt = (await http.post(route + "/steps/0", json={
+            "version": plan["version"], "task_stamp": step["task_stamp"], "operation": "deliver",
+            "title": step["title"], "body": note["body"],
+        })).json()
+        notes = (await http.get(f"/api/notes/{uid}")).json()["data"]["data"]
+        todos = (await http.get(f"/api/todos/{uid}")).json()["data"]
+        require(receipt["done"] == 1 and len(notes) == 1 and notes[0]["content"] == note["body"], "approved note")
+        require(len(todos) == len(draft["steps"]) and sum(bool(t["completed"]) for t in todos) == 1, "approved steps")
+        await http.post("/api/auth/logout")
+        print(f"PASS live personal workflow steps={len(todos)} completed=1 notes=1", flush=True)
+
+
 class ProviderBudget:
     """Protect a paid smoke run against unplanned destinations and tool loops."""
     def __init__(self, profile, limit=10):
@@ -153,13 +218,17 @@ class ProviderBudget:
         return httpx.AsyncClient(**kwargs, event_hooks={"request": [self.before], "response": [self.after]})
 
 
-async def run(profile, browser):
+async def run(profile, browser, personal=False):
     from main import app
     from core.auth_core import auth_service
-    budget = ProviderBudget(profile, limit=2 if browser else 10)
-    with patch("agent.personal_assistant_manager.AsyncClient", budget.client):
+    budget = ProviderBudget(profile, limit=3 if personal else 2 if browser else 10)
+    with patch("agent.personal_assistant_manager.AsyncClient", budget.client), \
+            patch("service.services.assistant_generation._client", budget.client):
         async with serving(app) as base:
-            if browser:
+            if personal:
+                await asyncio.wait_for(personal_journey(base, auth_service, profile), timeout=305)
+                require(budget.count == 3, "personal request budget")
+            elif browser:
                 try:
                     await browser_roundtrip(base, auth_service, "星河" + secrets.token_hex(3))
                 except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
@@ -173,20 +242,25 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     options(parser)
     parser.add_argument("--live", action="store_true", required=True, help="Allow real paid model calls")
-    parser.add_argument("--browser", action="store_true", help="Run one browser turn instead of the API workflow")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--personal", action="store_true", help="Test memory, planning and note drafting with three calls")
+    mode.add_argument("--browser", action="store_true", help="Run one browser turn instead of the API workflow")
     args = parser.parse_args()
     try:
         profile = target_from(args)
         print(f"PROFILE {profile.origin} {profile.model}", flush=True)
-        text_model = text_model_from(args) if args.browser else ""
+        text_model = text_model_from(args) if args.browser or args.personal else ""
+        if args.personal and not text_model:
+            raise TestFailure("specify --text-model for --personal")
         if text_model:
             print(f"PROFILE text-only {profile.origin} {text_model}", flush=True)
         key = read_key(args.ask_key)
         logging.disable(logging.CRITICAL)
         with tempfile.TemporaryDirectory(prefix="aide-live-") as data:
-            configure(Path(data), profile, key, testing=True, text_model=text_model)
+            bundle = Path(os.environ["AIDE_SMOKE_STATIC"]) if os.getenv("AIDE_SMOKE_STATIC") else None
+            configure(Path(data), profile, key, testing=True, text_model=text_model, static=bundle)
             os.chdir(BACKEND)
-            asyncio.run(run(profile, args.browser))
+            asyncio.run(run(profile, args.browser, args.personal))
     except TestFailure as exc:
         print("FAIL", exc, flush=True)
         return 1

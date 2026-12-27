@@ -3,7 +3,7 @@
 import asyncio
 from typing import Literal
 
-from fastapi import APIRouter, Path, Query
+from fastapi import APIRouter, Path, Query, Request
 
 from core.auth_core import CurrentUser
 from service.service_manager import service_manager
@@ -42,15 +42,30 @@ def forget(key: Key, version: int = Query(ge=1), user=CurrentUser):
     return service().forget(int(user["user_id"]), key, version)
 
 
+async def _while_connected(request: Request, operation):
+    """Stop holding a user slot or reading an upstream stream after the tab aborts."""
+    task = asyncio.create_task(operation)
+    try:
+        while not task.done():
+            await asyncio.wait({task}, timeout=.25)
+            if not task.done() and await request.is_disconnected():
+                raise AssistantProblem("本次起草已取消。", 499)
+        return task.result()
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
 @assistant_router.post("/compose")
-async def compose(payload: Compose, user=CurrentUser):
+async def compose(payload: Compose, request: Request, user=CurrentUser):
     owner = int(user["user_id"])
     if owner in _generating or len(_generating) >= 6:
         raise AssistantProblem("正在起草，请等本次结束再尝试。", 429)
     _generating.add(owner)
     try:
         memories = await asyncio.to_thread(service().resolve, owner, payload.memories)
-        return await generate(payload, memories)
+        return await _while_connected(request, generate(payload, memories))
     finally:
         _generating.discard(owner)
 
@@ -68,6 +83,11 @@ def save(key: Key, payload: SavePlan, user=CurrentUser):
 @assistant_router.post("/plans/{key}/reschedule")
 def reschedule(key: Key, payload: Reflow, user=CurrentUser):
     return service().move(int(user["user_id"]), key, payload)
+
+
+@assistant_router.get("/plans/{key}/steps/{position}/note")
+def note(key: Key, position: int = Path(ge=0, le=9), user=CurrentUser):
+    return service().note(int(user["user_id"]), key, position)
 
 
 @assistant_router.post("/plans/{key}/steps/{position}")

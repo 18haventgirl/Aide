@@ -88,3 +88,19 @@ class ChatProfileTests(unittest.TestCase):
             self.assertEqual(os.environ["OPENAI_AGENTS_DISABLE_TRACING"], "1")
             self.assertNotIn("OPENAI_LOG", os.environ)
             self.assertEqual(Path(os.environ["SQLITE_PATH"]), root.resolve() / "db/aide.sqlite")
+
+    def test_separate_ui_releases_cannot_expose_the_data_directory(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, clear=False):
+            root = Path(tmp)
+            bundle = root / "build"
+            bundle.mkdir()
+            (bundle / "index.html").touch()
+            model = ModelTarget("https://model.example/v1", "synthetic")
+            cli.configure(root / "db", model, "sample", static=bundle)
+            self.assertEqual(Path(os.environ["AIDE_STATIC_DIR"]), bundle.resolve())
+            for private in (root, bundle, bundle / "db"):
+                with self.assertRaises(ValueError):
+                    cli.configure(private, model, "sample", static=bundle)
+            (bundle / ".env.local").touch()
+            with self.assertRaises(ValueError):
+                cli.configure(root / "db", model, "sample", static=bundle)

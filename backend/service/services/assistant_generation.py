@@ -109,6 +109,8 @@ async def _stream_text(response):
         message = json.loads(data)["choices"][0]
         if message.get("finish_reason") not in (None, "stop"):
             raise ValueError
+        if message["message"].get("tool_calls") or message["message"].get("function_call"):
+            raise ValueError
         return message["message"]["content"]
     pieces, finished = [], False
     for line in data.splitlines():
@@ -124,7 +126,7 @@ async def _stream_text(response):
             if choice.get("index", 0) != 0:
                 continue
             delta = choice.get("delta") or {}
-            if delta.get("tool_calls") or choice.get("finish_reason") not in (None, "stop"):
+            if delta.get("tool_calls") or delta.get("function_call") or choice.get("finish_reason") not in (None, "stop"):
                 raise ValueError
             if delta.get("content"):
                 pieces.append(delta["content"])
@@ -135,6 +137,11 @@ async def _stream_text(response):
     return "".join(pieces)
 
 
+def _client(**options):
+    import httpx
+    return httpx.AsyncClient(**options)
+
+
 async def generate(request: Compose, memories):
     target = generation_target(request.target_revision)
     messages = _messages(request, memories)
@@ -142,7 +149,7 @@ async def generate(request: Compose, memories):
     import httpx
     try:
         async with asyncio.timeout(80):
-            async with httpx.AsyncClient(follow_redirects=False, timeout=75) as client:
+            async with _client(follow_redirects=False, timeout=75) as client:
                 async with client.stream(
                     "POST", target.base_url + "/chat/completions",
                     headers={"Authorization": "Bearer " + os.environ["OPENAI_API_KEY"]},

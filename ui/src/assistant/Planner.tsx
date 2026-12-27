@@ -1,10 +1,10 @@
-import { useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CalendarClock, Check, ChevronRight, CircleHelp, FilePenLine, ListPlus, LoaderCircle, Plus, Sparkles, Trash2, WandSparkles } from 'lucide-react';
 import type { ModelTarget } from '../studio/Navigation';
 import { Modal } from '../studio/Reader';
 import { MemoryPicker } from './Memory';
 import { personalApi, useOperation } from './api';
-import { activeRefs, checkDraft, checkSchedule, examples, interval, keyFor, quickDraft, stepInput, suggestedSchedule,
+import { activeRefs, checkDraft, checkSchedule, examples, interval, keyFor, quickDraft, routineChoices, stepInput, suggestedSchedule,
   type Draft, type Memory, type MemoryRef, type Plan, type PlanInput, type Preview, type Schedule, type StepInput } from './domain';
 
 export type PlanRequest = { kind: 'plan'; current?: Plan; initial?: string } | { kind: 'move'; current: Plan };
@@ -12,6 +12,23 @@ export type PlanProps = {
   request: PlanRequest; now: string; items: Memory[]; target?: ModelTarget;
   close: () => void; saved: (notice: string, key: string) => void;
 };
+
+export function Generating({ stop, plan = false }: { stop: () => void; plan?: boolean }) {
+  const [seconds, count] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => count(n => n + 1), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return <div className="pa-between pa-generating">
+    <div>
+      <div className="pa-row"><LoaderCircle size={17} className="animate-spin" />
+        <span role="status">{plan ? '正在起草步骤' : '正在起草笔记'}</span><small>{seconds} 秒</small>
+      </div>
+      {seconds >= 10 && <span className="pa-faint">{plan ? '停止后保留目标和时段，可选择快速拆分。' : '停止后会保留已写的正文。'}</span>}
+    </div>
+    <button className="a-btn" onClick={stop}>停止起草</button>
+  </div>;
+}
 
 export function Destination({ target, children }: { target: ModelTarget; children: ReactNode }) {
   return <div className="pa-destination"><Sparkles size={16} /><div><b>{target.model}</b> · {target.origin}<p>{children}</p></div></div>;
@@ -151,12 +168,22 @@ export function Planner({ request, items, target, now, saved, close }: PlanProps
     });
   }
   const disable = !!busy || !!actionError;
-  const scheduleFields = <ScheduleFields value={schedule} change={s => { setSchedule(s); setCustomized(true); setError(''); }} />;
+  const updateSchedule = (s: Schedule) => { setSchedule(s); setCustomized(true); setError(''); };
+  const windows = routineChoices(items, schedule);
+  const scheduleFields = <>
+    <ScheduleFields value={schedule} change={updateSchedule} />
+    {windows.length > 0 && (stage === 'goal' || moving) && <div className="pa-routines">
+      <div className="pa-between"><strong>记忆中的时间偏好</strong><small>填入时段不会勾选记忆原文</small></div>
+      {windows.map(({ memory, next, same }) => <div key={memory.key} className="pa-between">
+        <div><span>{memory.body}</span><small>{next.weekdays ? '周一至周五' : '每天'} {next.clock} 开始 · {next.minutes} 分钟</small></div>
+        <button className="a-btn" disabled={same} onClick={() => updateSchedule(next)}>{same ? '时段一致' : '填入时段'}</button>
+      </div>)}
+    </div>}
+  </>;
   const footer = <div className="pa-footer">
     {(error || (actionError && (stage !== 'goal' || !!goal.trim()))) && <p role="alert" className="pa-warn">{error || actionError}</p>}
     <div className="pa-between">
-      {generating ? <><span className="pa-row" role="status"><LoaderCircle size={17} className="animate-spin" />正在起草步骤…</span>
-        <button className="a-btn" onClick={stop}>停止起草</button></> :
+      {generating ? <Generating stop={stop} plan /> :
         <>
           <button className="pa-plain" disabled={!!busy} onClick={() => stage === 'goal' || (moving && stage === 'edit') ? close() : to(stage === 'edit' ? 'goal' : 'edit')}>
             <ArrowLeft size={15} />{stage === 'goal' || (moving && stage === 'edit') ? '取消' : stage === 'edit' ? '修改目标' : '返回编辑'}

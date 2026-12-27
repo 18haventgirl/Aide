@@ -25,6 +25,9 @@ export const personalApi = {
     compose<Draft>({ purpose: 'plan', goal, minutes, memories, target_revision: revision }, signal),
   note: (goal: string, minutes: number, step: StepInput, memories: MemoryRef[], revision: string, signal: AbortSignal) =>
     compose<{ body: string }>({ purpose: 'note', goal, minutes, step, memories, target_revision: revision }, signal),
+  linkedNote: async (plan: Plan, step: Step, signal: AbortSignal) =>
+    (await apiClient.get<{ id: number; title: string; body: string }>(
+      planRoute(plan.key) + '/steps/' + step.position + '/note', { signal })).data,
   preview: async (plan: PlanInput) => (await apiClient.post<Preview>(base + '/preview', plan)).data,
   save: async (key: string, plan: PlanInput, version: number, activate: boolean, preview: string) =>
     (await apiClient.put<Plan>(planRoute(key), { version, plan, activate, preview })).data,

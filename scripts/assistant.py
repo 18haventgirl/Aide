@@ -65,13 +65,18 @@ def read_key(ask: bool) -> str:
     return key
 
 
-def configure(data: Path, target: ModelTarget, key: str, *, text_model: str = "", testing: bool = False):
+def configure(data: Path, target: ModelTarget, key: str, *, text_model: str = "", testing: bool = False,
+              static: Path | None = None):
     """Configure before any Aide or provider imports that capture the environment."""
     target.describe()
-    static = ROOT / "ui/dist"
+    static = (static or ROOT / "ui/dist").resolve()
     if not (static / "index.html").is_file():
-        raise ValueError("Build ui/dist before starting the chat profile.")
+        raise ValueError("Provide a built UI with index.html before starting the chat profile.")
     data = data.resolve()
+    if data.is_relative_to(static) or static.is_relative_to(data):
+        raise ValueError("Keep the UI and private data in separate directories.")
+    if any(static.glob(".env*")) or any(static.glob("*.sqlite*")) or (static / ".git").exists():
+        raise ValueError("Only serve a directory of compiled public UI assets.")
     data.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.environ.update(
         PYTHON_DOTENV_DISABLED="1", NODE_ENV="test" if testing else "development",
@@ -95,6 +100,7 @@ def configure(data: Path, target: ModelTarget, key: str, *, text_model: str = ""
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8010)
+    parser.add_argument("--static-dir", type=Path, help="Serve a dedicated compiled UI directory (default ui/dist)")
     parser.add_argument("--data-dir", type=Path, default=ROOT / "data/assistant")
     options(parser)
     args = parser.parse_args()
@@ -106,7 +112,7 @@ def main():
         text_model = text_model_from(args)
         if text_model:
             print(f"Text-only chat: {target.origin}  {text_model}", flush=True)
-        configure(args.data_dir, target, read_key(args.ask_key), text_model=text_model)
+        configure(args.data_dir, target, read_key(args.ask_key), text_model=text_model, static=args.static_dir)
     except ValueError as exc:
         parser.error(str(exc))
 

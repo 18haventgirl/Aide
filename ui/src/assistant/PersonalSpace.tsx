@@ -4,7 +4,7 @@ import type { Page, ModelTarget } from '../studio/Navigation';
 import { personalApi, useOperation, type useAssistant } from './api';
 import { MemoryEditor, MemoryLibrary } from './Memory';
 import { Planner } from './Planner';
-import { ConfirmPlan, Delivery, Plans, type Actions, type Request } from './Plans';
+import { ConfirmPlan, Delivery, LinkedNote, Plans, type Actions, type Request } from './Plans';
 import { Today } from './Today';
 
 type Props = {
@@ -64,6 +64,7 @@ export function PersonalSpace({ page, navigate, user, target, chat, context, req
       <button aria-label="收起提示" onClick={() => setNotice('')}><X size={16} /></button></div>}
     {request?.kind === 'memory' && <MemoryEditor request={request} close={close} saved={saved} />}
     {(request?.kind === 'plan' || request?.kind === 'move') && <Planner request={request} now={now} items={items} target={target} close={close} saved={savedPlan} />}
+    {request?.kind === 'note' && <LinkedNote plan={request.plan} step={request.step} close={close} records={actions.records} />}
     {request?.kind === 'delivery' && <Delivery plan={request.plan} step={request.step} target={target} items={items} close={close} saved={saved} />}
     {request?.kind === 'confirm' && <ConfirmPlan plan={request.plan} action={request.action} close={close} saved={savedPlan} />}
   </>;

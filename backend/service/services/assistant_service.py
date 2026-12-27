@@ -325,6 +325,18 @@ class AssistantService:
             self._event(db, plan, "rescheduled", len(open_steps), now, token)
             return self._snapshot(db, owner, [plan])[0]
 
+    def note(self, owner, key, index):
+        # Look up the current link and its owner together. The browser never
+        # guesses a note by title or relies on a potentially stale first page.
+        with self.db.get_session() as db:
+            row = (db.query(Note).join(PlanStep, PlanStep.note_id == Note.id)
+                   .join(ActionPlan, ActionPlan.id == PlanStep.plan_id).filter(
+                       ActionPlan.key == key, ActionPlan.user_id == owner, PlanStep.position == index,
+                       Note.user_id == owner).one_or_none())
+            if not row:
+                raise AssistantProblem("没有找到这篇笔记，可能已被移除。", 404)
+            return {"id": row.id, "title": row.title, "body": row.content}
+
     def execute(self, owner, key, index, action: Action):
         token = digest([index, action.model_dump(mode="json")])
         with self.write(owner) as db:

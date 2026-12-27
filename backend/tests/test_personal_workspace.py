@@ -244,6 +244,10 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(self.counts(), [1, 3, 3, 1, 2])
         self.assertEqual(result["done"], 1)
         self.assertNotIn("交付内容", str(result["events"]))
+        self.assertEqual(self.service.note(7, KEY, 0)["body"], request.body)
+        for owner, index in ((7, 1), (9, 0)):
+            with self.assertRaises(AssistantProblem):
+                self.service.note(owner, KEY, index)
         with self.db.get_session() as db:
             self.assertEqual(db.query(Note).one().content, request.body)
             self.assertTrue(db.get(Todo, result["steps"][0]["todo_id"]).completed)
@@ -263,6 +267,8 @@ class WorkspaceTests(unittest.TestCase):
             db.commit()
         after = self.service.workspace(7)["plans"][0]
         self.assertIsNone(after["steps"][0]["note_id"])
+        with self.assertRaises(AssistantProblem):
+            self.service.note(7, KEY, 0)
         self.assertTrue(after["steps"][2]["removed"])
         self.assertNotIn("unrelated", str(after))
 
@@ -353,3 +359,43 @@ class DraftTests(unittest.TestCase):
         response.status_code = 503
         with self.assertRaises(AssistantProblem):
             asyncio.run(_stream_text(response))
+
+
+class GenerationCancellationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_disconnect_closes_upstream_and_frees_user_slot(self):
+        from api.assistant_api import _generating, compose
+        from unittest.mock import AsyncMock, Mock
+
+        cancelled = asyncio.Event()
+
+        async def upstream(*args):
+            try:
+                await asyncio.sleep(10)
+            finally:
+                cancelled.set()
+
+        request = Mock(is_disconnected=AsyncMock(return_value=True))
+        dto = Compose(purpose="plan", goal="test", target_revision="0" * 64)
+        with patch("api.assistant_api.service", return_value=Mock(resolve=Mock(return_value=[]))), \
+                patch("api.assistant_api.generate", upstream):
+            with self.assertRaises(AssistantProblem) as exc:
+                await asyncio.wait_for(compose(dto, request, {"user_id": "53"}), 2)
+            self.assertEqual(exc.exception.status, 499)
+        self.assertTrue(cancelled.is_set())
+        self.assertNotIn(53, _generating)
+
+    async def test_rejects_tools_in_both_response_formats(self):
+        class Response:
+            status_code = 200
+
+            async def aiter_bytes(self):
+                yield self.raw
+
+        response = Response()
+        for key in ("tool_calls", "function_call"):
+            msg = {"content": "not a plain draft", key: [{"name": "example"}]}
+            for form in ("message", "delta"):
+                raw = json.dumps({"choices": [{form: msg, "finish_reason": "stop"}]})
+                response.raw = (("data: " if form == "delta" else "") + raw).encode()
+                with self.assertRaises(ValueError):
+                    await _stream_text(response)

@@ -165,6 +165,9 @@ try {
   await audit('delivery');
   await click('保存为笔记并完成', dialog);
   await btn('查看笔记').waitFor();
+  await click('查看笔记');
+  await see(/四、总结与提问/, dialog);
+  await click('返回计划', dialog);
   const progress = (await read()).plans[0];
   assert.equal(progress.done, 1);
   assert(!progress.can_undo);

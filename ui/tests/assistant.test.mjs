@@ -9,7 +9,7 @@ const source = buildSync({
 }).outputFiles[0].text;
 const {
   activeRefs, rankMemories, addDays, suggestedSchedule, quickDraft, checkDraft, checkSchedule,
-  dateTime, interval, weekday, greeting, keyFor, examples, stepInput,
+  dateTime, interval, weekday, greeting, keyFor, examples, stepInput, routineChoices,
 } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
 
 const sunday = '2026-12-27T22:30:00';
@@ -77,4 +77,17 @@ test('client request identifiers are distinct and safe to retry', () => {
   const ids = Array.from({length: 100}, () => keyFor());
   assert(ids.every(key => /^[a-f0-9]{32}$/.test(key)));
   assert.equal(new Set(ids).size, 100);
+});
+
+test('opt-in routine hints apply to local schedules without selecting or overriding other fields', () => {
+  const weekend = suggestedSchedule(monday, '下周一前结束，早上八点');
+  const items = ['工作日晚上七点半后有 30 分钟', '不希望在上午九点开始', '每天 5 分钟', '普通偏好', '晚上十点']
+    .map((body, i) => ({ body, enabled: i !== 4, category: 'routine' }));
+  const options = routineChoices(items, weekend);
+  assert.equal(options.length, 1);
+  assert.deepEqual(options[0].next, { ...weekend, weekdays: true, clock: '19:30', minutes: 30 });
+  assert.equal(weekend.clock, '08:00');
+  assert(!options[0].same);
+  assert(routineChoices(items, options[0].next)[0].same);
+  assert.deepEqual(activeRefs(items, []), []);
 });
