@@ -1,4 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
+import { MemoryPicker } from '../assistant/Memory';
+import { activeRefs, type Memory, type MemoryRef, type Prompt } from '../assistant/domain';
 import type { ModelTarget } from '../studio/Navigation';
 import type { Message } from "../lib/types";
 import { readCitations, writeReceiptLabels } from '../lib/chat-payload';
@@ -14,7 +16,11 @@ interface ChatProps {
   target?: ModelTarget;
   textTarget?: ModelTarget;
   messages: Message[];
-  onSendMessage: (message: string, mode: 'text' | 'general') => boolean;
+  remember?: (text: string) => void;
+  plan?: (text: string) => void;
+  memories?: Memory[];
+  prompt?: Prompt;
+  onSendMessage: (message: string, mode: 'text' | 'general', memories?: MemoryRef[]) => boolean;
   isLoading?: boolean;
   onStop?: () => void;
   streamingResponse?: string;
@@ -34,12 +40,14 @@ function ReplyStatus() {
 }
 
 export function Chat({
-  target, textTarget, messages, onSendMessage, isLoading, streamingResponse, onStop,
+  target, textTarget, messages, remember, plan, prompt, memories = [], onSendMessage, isLoading, streamingResponse, onStop,
   wsStatus = 'disconnected', conversationId, onSelectConversation, conversationListKey,
 }: ChatProps) {
   const { user } = useAppSelector(s => s.auth);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const [inputText, setInputText] = useState("");
+  const [selected, select] = useState<MemoryRef[]>([]);
+  const lastPrompt = useRef<Prompt | undefined>(undefined);
   const [isComposing, setIsComposing] = useState(false);
   const [toolsSelected, setToolsSelected] = useState(false);
   const textOnly = !!textTarget && !toolsSelected;
@@ -51,10 +59,21 @@ export function Chat({
     messagesEndRef.current?.scrollIntoView({ behavior: "instant" });
   }, [messages, streamingResponse]);
 
+  useEffect(() => {
+    if (!prompt || lastPrompt.current === prompt) return;
+    lastPrompt.current = prompt;
+    select([]);
+    setToolsSelected(false);
+    if (prompt.text.trim()) setInputText(old => old.trim() ? old + '\n' + prompt.text : prompt.text);
+    composer.current?.focus();
+  }, [prompt]);
+
   const handleSend = useCallback(() => {
     if (!inputText.trim() || wsStatus !== 'connected' || isLoading) return;
-    if (onSendMessage(inputText, textOnly ? 'text' : 'general')) setInputText('');
-  }, [inputText, onSendMessage, wsStatus, isLoading, textOnly]);
+    if (onSendMessage(inputText, textOnly ? 'text' : 'general', textOnly ? activeRefs(memories, selected) : [])) {
+      setInputText(''); select([]);
+    }
+  }, [inputText, onSendMessage, wsStatus, isLoading, textOnly, selected, memories]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey && !isComposing) {
@@ -69,14 +88,14 @@ export function Chat({
     <div className="relative flex h-full min-h-0 flex-col">
       <WorkspaceHeader title="智能对话" description={activeTarget
         ? `${activeTarget.origin} · ${activeTarget.model}。${textOnly
-          ? '发送本轮内容及相关历史，不调用工具。'
+          ? '发送本轮内容、勾选的记忆及相关历史，不调用工具。'
           : '发送本轮内容、相关历史及调用的工具结果。'}请勿输入敏感信息。`
         : '消息会发送到已配置的模型服务，请勿输入敏感信息。'} actions={<>
         {textTarget && (
           <div role="group" aria-label="对话模式" className="flex gap-0.5 rounded-xl border bg-muted p-1">
             {([true, false] as const).map(plain => (
               <button key={String(plain)} type="button" aria-pressed={textOnly === plain}
-                disabled={isLoading} onClick={() => setToolsSelected(!plain)}
+                disabled={isLoading} onClick={() => { setToolsSelected(!plain); select([]); }}
                 className={`rounded-lg px-3 py-1.5 text-sm font-medium disabled:opacity-60 ${textOnly === plain
                   ? 'bg-background text-primary shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
                 {plain ? '纯对话' : '工具助手'}
@@ -100,7 +119,7 @@ export function Chat({
         {messages.length === 0 && !streamingResponse && (
           <div className="mx-auto flex min-h-full max-w-3xl flex-col items-center justify-center py-8 text-center">
             <span className="mb-6 flex h-14 w-14 items-center justify-center rounded-2xl border border-primary/10 bg-primary/5 text-primary"><Bot className="h-7 w-7" strokeWidth={1.5} /></span>
-            <p className="mb-3 text-sm font-medium tracking-[0.12em] text-muted-foreground">AIDE · 日常与健康记录</p>
+            <p className="mb-3 text-sm font-medium tracking-[0.12em] text-muted-foreground">AIDE · 个人助理</p>
             <h2 className="text-[1.75rem] font-semibold tracking-tight sm:text-3xl">{textOnly ? '想从什么话题开始？' : '从今天想记录的事开始'}</h2>
             <p className="mt-3 max-w-md text-base leading-7 text-muted-foreground">{textOnly
               ? '直接提问或接着上次的话题聊。需要读写笔记或待办时，请选择工具助手。'
@@ -159,6 +178,10 @@ export function Chat({
                   : 'msg-ai'
               }`}>
                 <ChatMarkdown content={msg.content} />
+                {msg.content.trim() && <div className="pa-message-actions">
+                  {remember && <button onClick={() => remember(msg.content)}>存为记忆</button>}
+                  {plan && <button onClick={() => plan(msg.content)}>转成计划</button>}
+                </div>}
                 {!isUser && receipts.length > 0 && (
                   <div className="mt-3 flex items-center gap-2 border-t pt-2 text-xs text-primary">
                     <CheckCircle2 aria-hidden className="size-4 shrink-0" />
@@ -238,6 +261,9 @@ export function Chat({
 
       {/* Input area */}
       <div className="shrink-0 px-5 pb-5 pt-3 sm:px-8">
+        {textOnly && <div className="mx-auto max-w-4xl">
+          <MemoryPicker items={memories} query={inputText} value={selected} change={select} disabled={isLoading} compact />
+        </div>}
         <div className="chat-input-container mx-auto max-w-4xl">
           <div className="flex items-end gap-1.5">
             <textarea
@@ -275,7 +301,7 @@ export function Chat({
       <ConversationList
         isOpen={showConversationList}
         onClose={() => setShowConversationList(false)}
-        onSelectConversation={(id) => { onSelectConversation?.(id); setShowConversationList(false); }}
+        onSelectConversation={(id) => { select([]); onSelectConversation?.(id); setShowConversationList(false); }}
         currentConversationId={conversationId || null}
         userId={user?.user_id ? parseInt(String(user.user_id)) : 1}
         refreshKey={conversationListKey}

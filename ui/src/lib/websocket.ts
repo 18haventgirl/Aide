@@ -10,7 +10,7 @@ export interface WebSocketMessage {
   room_id?: string;
   conversation_id?: string;
   timestamp?: string;
-  metadata?: { mode?: 'general' | 'medical' | 'text'; conversation_id?: string };
+  metadata?: { memories?: { key: string; version: number }[]; mode?: 'general' | 'medical' | 'text'; conversation_id?: string };
 }
 
 export type WebSocketConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'error';
@@ -146,9 +146,10 @@ export class WebSocketService {
     this.ws.send(JSON.stringify(message));
     return true;
   }
-  sendChatMessage(content: string, mode: 'general' | 'medical' | 'text' = 'general'): boolean {
+  sendChatMessage(content: string, mode: 'general' | 'medical' | 'text' = 'general', memories?: { key: string; version: number }[]): boolean {
     return this.send({ type: 'chat', content, timestamp: new Date().toISOString(),
-      conversation_id: this._conversationId, metadata: { mode, conversation_id: this._conversationId } });
+      conversation_id: this._conversationId, metadata: { mode, conversation_id: this._conversationId,
+        ...(mode === 'text' && memories?.length ? { memories } : {}) } });
   }
   switchConversation(conversationId: string) {
     this._conversationId = conversationId;

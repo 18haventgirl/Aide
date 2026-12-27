@@ -10,6 +10,9 @@ import { useAuthInit, useAutoTokenRefresh } from './hooks/useAuthInit';
 import { responseErrorMessage } from './lib/api-errors';
 import { AppLogo } from './components/app-logo';
 import './studio/studio.css';
+import './assistant/assistant.css';
+
+const Tour = lazy(() => import('./assistant/Tour'));
 
 const Login = lazy(() => import('./pages/Login'));
 
@@ -35,7 +38,8 @@ function App() {
   return <ErrorBoundary>
     <Suspense fallback={<Loading />}>
       <Routes>
-        <Route path="/" element={signedIn ? privateSpace : demo} />
+        <Route path="/" element={signedIn ? privateSpace : <Tour signedIn={false} />} />
+        <Route path="/try" element={<Tour signedIn={signedIn} />} />
         <Route path="/demo" element={demo} />
         <Route path="/login" element={signedIn ? <Navigate to="/workspace" replace /> : <Login />} />
         <Route path="/workspace" element={privateSpace} />

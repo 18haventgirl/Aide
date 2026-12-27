@@ -5,12 +5,16 @@ import { lazy, Suspense } from 'react';
 import { Studio } from '../studio/Studio';
 import { accountTools } from '../studio/account';
 import { Navigation, type Page, type Capabilities } from '../studio/Navigation';
+import { useAssistant } from '../assistant/api';
+import type { MemoryRef, Prompt } from '../assistant/domain';
+import type { Request } from '../assistant/Plans';
 import ErrorBoundary from "../components/ErrorBoundary";
 import type { Agent, AgentEvent, GuardrailCheck, Message } from "../lib/types";
 import { createWebSocketService, getWebSocketService, type WebSocketConnectionStatus, type WebSocketEvents, type ChatResponse } from "../lib/websocket";
 import { historyMessages } from '../lib/chat-payload';
 import { apiClient, messageAPI } from '../services/apiService';
 import { useLatestRequest } from '../hooks/useLatestRequest';
+const PersonalSpace = lazy(() => import('../assistant/PersonalSpace').then(m => ({ default: m.PersonalSpace })));
 const AgentPanel = lazy(() => import('../components/agent-panel').then(m => ({ default: m.AgentPanel })));
 const Chat = lazy(() => import('../components/Chat').then(m => ({ default: m.Chat })));
 const PersonDataPanel = lazy(() => import('../components/person-data-panel').then(m => ({ default: m.PersonDataPanel })));
@@ -52,7 +56,13 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
   }, [conversationKey]);
 
   /* ---- UI state ---- */
-  const [workspace, setWorkspace] = useState<Page>('overview');
+  const [workspace, setWorkspace] = useState<Page>(demo ? 'overview' : 'today');
+  const [archiveOpened, setArchiveOpened] = useState(demo);
+  const [request, edit] = useState<Request>();
+  const [planKey, selectPlan] = useState<string>();
+  const [prompt, ask] = useState<Prompt>();
+  const assistant = useAssistant(!demo);
+  const refreshAssistant = assistant.refresh;
   const [total, setTotal] = useState(0);
   const [reset, setReset] = useState(0);
   const [chatOpened, setChatOpened] = useState(false);
@@ -250,6 +260,7 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
       turnPending.current = false;
       setIsLoading(false);
       setStreamingResponse('');
+      if (r.write_receipts?.length) void refreshAssistant();
       if (r.messages && Array.isArray(r.messages)) {
         const newMsgs: Message[] = r.messages.map((m) => ({
           id: `${Date.now()}-${Math.random()}`,
@@ -308,7 +319,7 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
       ws.off('conversation_switched', onSwitched);
       ws.disconnect();
     };
-  }, [chatEnabled, user, token, saveConversationId]);
+  }, [chatEnabled, user, token, saveConversationId, refreshAssistant]);
 
   /* ---- Actions ---- */
   const handleSelectConversation = useCallback(async (cid: string) => {
@@ -333,11 +344,11 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
     await loadHistory(cid);
   }, [loadHistory, historyRequest, isLoading, saveConversationId]);
 
-  const handleSendMessage = useCallback((content: string, mode: 'general' | 'medical' | 'text' = 'general') => {
+  const handleSendMessage = useCallback((content: string, mode: 'general' | 'medical' | 'text' = 'general', memories?: MemoryRef[]) => {
     if (!content.trim() || isLoading || isRestoring || turnPending.current) return false;
     const ws = getWebSocketService();
     try {
-      if (!ws?.sendChatMessage(content.trim(), mode)) {
+      if (!ws?.sendChatMessage(content.trim(), mode, memories)) {
         setWsError('连接已断开，请重新连接后发送');
         return false;
       }
@@ -360,6 +371,9 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
   };
 
   function selectWorkspace(next: Page) {
+    if (next === 'overview' || next === 'compare' || next === 'brief') setArchiveOpened(true);
+    if (next === 'plans') selectPlan(undefined);
+    if (next === 'today' || next === 'plans' || next === 'memory') void refreshAssistant();
     if (next === 'medical-parser') setParserOpened(true);
     if (next === 'agents' || next === 'chat') setChatOpened(true);
     setWorkspace(next);
@@ -379,12 +393,18 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
           onKeyDown={handleSidebarKeyDown} className="a-resize" />
       </Navigation>
       <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <Studio account={demo ? undefined : accountTools} userId={demo ? undefined : Number(user?.user_id)} view={active}
-          navigate={selectWorkspace} count={setTotal} reset={reset} />
+        {archiveOpened && <Studio account={demo ? undefined : accountTools} userId={demo ? undefined : Number(user?.user_id)} view={active}
+          navigate={selectWorkspace} count={setTotal} reset={reset} />}
         {!demo && user && <Suspense fallback={<p className="a-status" role="status">正在加载工具…</p>}>
+          <PersonalSpace page={workspace} navigate={selectWorkspace} user={user.username} context={assistant}
+            edit={edit} request={request} target={capabilities?.agents ? capabilities.textChatTarget ?? capabilities.chatTarget : undefined}
+            chat={capabilities?.agents ? value => { ask({ text: value, id: Date.now() }); selectWorkspace('chat'); } : undefined}
+            planKey={planKey} view={key => { selectPlan(key); setWorkspace('plans'); }} />
           {chatEnabled && <div className={`${workspace === 'chat' ? 'flex' : 'hidden'} min-h-0 flex-1 flex-col`}>
             {wsError && <p role="alert" className="a-warning">{wsError}</p>}
-            <Chat target={capabilities?.chatTarget} textTarget={capabilities?.textChatTarget} messages={messages} onSendMessage={handleSendMessage} isLoading={isLoading || isRestoring}
+            <Chat prompt={prompt} memories={assistant.data?.memories}
+              remember={initial => edit({ kind: 'memory', initial, source: 'chat' })}
+              plan={initial => edit({ kind: 'plan', initial })} target={capabilities?.chatTarget} textTarget={capabilities?.textChatTarget} messages={messages} onSendMessage={handleSendMessage} isLoading={isLoading || isRestoring}
               onStop={isLoading ? () => getWebSocketService()?.send({ type: 'cancel_chat', content: '' }) : undefined}
               streamingResponse={streamingResponse} wsStatus={wsStatus} conversationId={conversationId}
               onSelectConversation={handleSelectConversation} conversationListKey={conversationListKey} />

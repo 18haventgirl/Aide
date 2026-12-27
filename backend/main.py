@@ -133,6 +133,7 @@ if (static_dir / "index.html").is_file():
     @app.get("/", include_in_schema=False)
     @app.get("/login", include_in_schema=False)
     @app.get("/demo", include_in_schema=False)
+    @app.get("/try", include_in_schema=False)
     @app.get("/workspace", include_in_schema=False)
     async def frontend():
         return FileResponse(static_dir / "index.html")

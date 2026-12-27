@@ -48,13 +48,13 @@ const Login: React.FC = () => {
           <Wave />
           <AppLogo />
           <div>
-            <h1>从一份病历，<br />回看每一次就诊。</h1>
-            <p>记录测量，核对原文。下次就诊前，把想问的问题和相关记录整理到一张清单里。</p>
+            <h1>记住你的偏好，<br />陪你把计划做完。</h1>
+            <p>从一个想法开始，看看今天先做什么。每条记忆由你选择，每个计划等你确认。</p>
           </div>
         </aside>
         <main>
           <div className="w-full">
-            <Link className="a-link" to="/demo"><ArrowLeft size={16} />返回示例空间</Link>
+            <Link className="a-link" to="/try"><ArrowLeft size={16} />返回示例空间</Link>
             <h2 className="mb-6 mt-7 text-2xl font-semibold">登录个人空间</h2>
           {/* Error */}
           {error && (
