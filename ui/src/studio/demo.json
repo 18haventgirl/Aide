@@ -1,0 +1,1057 @@
+{
+  "schema": "aide.evidence.v1",
+  "records": [
+    {
+      "id": 815,
+      "revision": 1,
+      "at": "2026-11-15T08:30:00",
+      "precision": "minute",
+      "type": "vital",
+      "title": "晨间测量",
+      "source": "manual",
+      "document": null,
+      "facts": [
+        {
+          "key": "summary",
+          "label": "记录内容",
+          "value": "晨间测量",
+          "kind": "entry",
+          "refs": []
+        },
+        {
+          "key": "temperature_c",
+          "label": "体温",
+          "value": "36.6",
+          "kind": "entry",
+          "refs": []
+        },
+        {
+          "key": "pulse_bpm",
+          "label": "静息心率",
+          "value": "71",
+          "kind": "entry",
+          "refs": []
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "revision": 1,
+      "at": "2026-11-15T00:00:00",
+      "precision": "day",
+      "type": "visit",
+      "title": "门诊病历",
+      "source": "document",
+      "document": "sample-15",
+      "facts": [
+        {
+          "key": "hospital",
+          "label": "医疗机构",
+          "value": "云杉示例医院",
+          "kind": "source",
+          "refs": [
+            "p1-l2"
+          ]
+        },
+        {
+          "key": "department",
+          "label": "科室",
+          "value": "呼吸内科",
+          "kind": "source",
+          "refs": [
+            "p1-l3"
+          ]
+        },
+        {
+          "key": "chief_complaint",
+          "label": "主诉",
+          "value": "偶有干咳，夜间不再咳醒。",
+          "kind": "source",
+          "refs": [
+            "p1-l5"
+          ]
+        },
+        {
+          "key": "present_history",
+          "label": "现病史",
+          "value": "近三天仅晨起时偶尔咳嗽，未再发热。",
+          "kind": "source",
+          "refs": [
+            "p1-l6"
+          ]
+        },
+        {
+          "key": "allergies",
+          "label": "过敏史",
+          "value": "自述花粉过敏。",
+          "kind": "source",
+          "refs": [
+            "p1-l7"
+          ]
+        },
+        {
+          "key": "examination",
+          "label": "查体与检查",
+          "value": "体温 36.6 ℃。",
+          "kind": "source",
+          "refs": [
+            "p1-l8"
+          ]
+        },
+        {
+          "key": "treatment",
+          "label": "诊疗经过 / 用药",
+          "value": "本次未调整用药。",
+          "kind": "source",
+          "refs": [
+            "p1-l9"
+          ]
+        },
+        {
+          "key": "discharge_advice",
+          "label": "医嘱 / 随访",
+          "value": "复诊时带上体温记录和既往检查报告。",
+          "kind": "source",
+          "refs": [
+            "p1-l10"
+          ]
+        }
+      ]
+    },
+    {
+      "id": 2014,
+      "revision": 1,
+      "at": "2026-11-14T20:30:00",
+      "precision": "minute",
+      "type": "medication",
+      "title": "用药记录",
+      "source": "manual",
+      "document": null,
+      "facts": [
+        {
+          "key": "summary",
+          "label": "记录内容",
+          "value": "已整理本次就诊的用药清单，未自行加药。",
+          "kind": "entry",
+          "refs": []
+        }
+      ]
+    },
+    {
+      "id": 814,
+      "revision": 1,
+      "at": "2026-11-14T08:30:00",
+      "precision": "minute",
+      "type": "vital",
+      "title": "晨间测量",
+      "source": "manual",
+      "document": null,
+      "facts": [
+        {
+          "key": "summary",
+          "label": "记录内容",
+          "value": "晨间测量",
+          "kind": "entry",
+          "refs": []
+        },
+        {
+          "key": "temperature_c",
+          "label": "体温",
+          "value": "36.5",
+          "kind": "entry",
+          "refs": []
+        },
+        {
+          "key": "pulse_bpm",
+          "label": "静息心率",
+          "value": "70",
+          "kind": "entry",
+          "refs": []
+        }
+      ]
+    },
+    {
+      "id": 813,
+      "revision": 1,
+      "at": "2026-11-13T08:30:00",
+      "precision": "minute",
+      "type": "vital",
+      "title": "晨间测量",
+      "source": "manual",
+      "document": null,
+      "facts": [
+        {
+          "key": "summary",
+          "label": "记录内容",
+          "value": "晨间测量",
+          "kind": "entry",
+          "refs": []
+        },
+        {
+          "key": "temperature_c",
+          "label": "体温",
+          "value": "36.8",
+          "kind": "entry",
+          "refs": []
+        },
+        {
+          "key": "pulse_bpm",
+          "label": "静息心率",
+          "value": "73",
+          "kind": "entry",
+          "refs": []
+        }
+      ]
+    },
+    {
+      "id": 1912,
+      "revision": 1,
+      "at": "2026-11-12T19:30:00",
+      "precision": "minute",
+      "type": "symptom",
+      "title": "咳嗽减少",
+      "source": "manual",
+      "document": null,
+      "facts": [
+        {
+          "key": "summary",
+          "label": "记录内容",
+          "value": "白天咳嗽次数减少，昨晚没有咳醒。",
+          "kind": "entry",
+          "refs": []
+        },
+        {
+          "key": "trend",
+          "label": "变化",
+          "value": "减少",
+          "kind": "entry",
+          "refs": []
+        }
+      ]
+    },
+    {
+      "id": 812,
+      "revision": 1,
+      "at": "2026-11-12T08:30:00",
+      "precision": "minute",
+      "type": "vital",
+      "title": "晨间测量",
+      "source": "manual",
+      "document": null,
+      "facts": [
+        {
+          "key": "summary",
+          "label": "记录内容",
+          "value": "晨间测量",
+          "kind": "entry",
+          "refs": []
+        },
+        {
+          "key": "temperature_c",
+          "label": "体温",
+          "value": "36.7",
+          "kind": "entry",
+          "refs": []
+        },
+        {
+          "key": "pulse_bpm",
+          "label": "静息心率",
+          "value": "72",
+          "kind": "entry",
+          "refs": []
+        }
+      ]
+    },
+    {
+      "id": 811,
+      "revision": 1,
+      "at": "2026-11-11T08:30:00",
+      "precision": "minute",
+      "type": "vital",
+      "title": "晨间测量",
+      "source": "manual",
+      "document": null,
+      "facts": [
+        {
+          "key": "summary",
+          "label": "记录内容",
+          "value": "晨间测量",
+          "kind": "entry",
+          "refs": []
+        },
+        {
+          "key": "temperature_c",
+          "label": "体温",
+          "value": "36.9",
+          "kind": "entry",
+          "refs": []
+        },
+        {
+          "key": "pulse_bpm",
+          "label": "静息心率",
+          "value": "78",
+          "kind": "entry",
+          "refs": []
+        }
+      ]
+    },
+    {
+      "id": 810,
+      "revision": 1,
+      "at": "2026-11-10T08:30:00",
+      "precision": "minute",
+      "type": "vital",
+      "title": "晨间测量",
+      "source": "manual",
+      "document": null,
+      "facts": [
+        {
+          "key": "summary",
+          "label": "记录内容",
+          "value": "晨间测量",
+          "kind": "entry",
+          "refs": []
+        },
+        {
+          "key": "temperature_c",
+          "label": "体温",
+          "value": "37.1",
+          "kind": "entry",
+          "refs": []
+        },
+        {
+          "key": "pulse_bpm",
+          "label": "静息心率",
+          "value": "80",
+          "kind": "entry",
+          "refs": []
+        }
+      ]
+    },
+    {
+      "id": 809,
+      "revision": 1,
+      "at": "2026-11-09T08:30:00",
+      "precision": "minute",
+      "type": "vital",
+      "title": "晨间测量",
+      "source": "manual",
+      "document": null,
+      "facts": [
+        {
+          "key": "summary",
+          "label": "记录内容",
+          "value": "晨间测量",
+          "kind": "entry",
+          "refs": []
+        },
+        {
+          "key": "temperature_c",
+          "label": "体温",
+          "value": "36.8",
+          "kind": "entry",
+          "refs": []
+        },
+        {
+          "key": "pulse_bpm",
+          "label": "静息心率",
+          "value": "76",
+          "kind": "entry",
+          "refs": []
+        }
+      ]
+    },
+    {
+      "id": 808,
+      "revision": 1,
+      "at": "2026-11-08T08:30:00",
+      "precision": "minute",
+      "type": "vital",
+      "title": "晨间测量",
+      "source": "manual",
+      "document": null,
+      "facts": [
+        {
+          "key": "summary",
+          "label": "记录内容",
+          "value": "晨间测量",
+          "kind": "entry",
+          "refs": []
+        },
+        {
+          "key": "temperature_c",
+          "label": "体温",
+          "value": "37.0",
+          "kind": "entry",
+          "refs": []
+        },
+        {
+          "key": "pulse_bpm",
+          "label": "静息心率",
+          "value": "78",
+          "kind": "entry",
+          "refs": []
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "revision": 1,
+      "at": "2026-11-08T00:00:00",
+      "precision": "day",
+      "type": "visit",
+      "title": "门诊病历",
+      "source": "document",
+      "document": "sample-8",
+      "facts": [
+        {
+          "key": "hospital",
+          "label": "医疗机构",
+          "value": "云杉示例医院",
+          "kind": "source",
+          "refs": [
+            "p1-l2"
+          ]
+        },
+        {
+          "key": "department",
+          "label": "科室",
+          "value": "呼吸内科",
+          "kind": "source",
+          "refs": [
+            "p1-l3"
+          ]
+        },
+        {
+          "key": "chief_complaint",
+          "label": "主诉",
+          "value": "发热已缓解，仍有阵发性干咳。",
+          "kind": "source",
+          "refs": [
+            "p1-l5"
+          ]
+        },
+        {
+          "key": "present_history",
+          "label": "现病史",
+          "value": "白天咳嗽减少，夜间仍有咳嗽。",
+          "kind": "source",
+          "refs": [
+            "p1-l6"
+          ]
+        },
+        {
+          "key": "allergies",
+          "label": "过敏史",
+          "value": "花粉过敏（本人补充，春季明显）。",
+          "kind": "edited",
+          "refs": [
+            "p1-l7"
+          ]
+        },
+        {
+          "key": "examination",
+          "label": "查体与检查",
+          "value": "体温 37.0 ℃。",
+          "kind": "source",
+          "refs": [
+            "p1-l8"
+          ]
+        },
+        {
+          "key": "diagnosis",
+          "label": "原文诊断",
+          "value": "咳嗽原因待查。",
+          "kind": "source",
+          "refs": [
+            "p1-l9"
+          ]
+        },
+        {
+          "key": "treatment",
+          "label": "诊疗经过 / 用药",
+          "value": "未新增用药。",
+          "kind": "source",
+          "refs": [
+            "p1-l10"
+          ]
+        },
+        {
+          "key": "discharge_advice",
+          "label": "医嘱 / 随访",
+          "value": "下次复诊时带上既往检查报告。",
+          "kind": "source",
+          "refs": [
+            "p1-l11"
+          ]
+        }
+      ]
+    },
+    {
+      "id": 807,
+      "revision": 1,
+      "at": "2026-11-07T08:30:00",
+      "precision": "minute",
+      "type": "vital",
+      "title": "晨间测量",
+      "source": "manual",
+      "document": null,
+      "facts": [
+        {
+          "key": "summary",
+          "label": "记录内容",
+          "value": "晨间测量",
+          "kind": "entry",
+          "refs": []
+        },
+        {
+          "key": "temperature_c",
+          "label": "体温",
+          "value": "37.6",
+          "kind": "entry",
+          "refs": []
+        },
+        {
+          "key": "pulse_bpm",
+          "label": "静息心率",
+          "value": "85",
+          "kind": "entry",
+          "refs": []
+        }
+      ]
+    },
+    {
+      "id": 2106,
+      "revision": 1,
+      "at": "2026-11-06T21:30:00",
+      "precision": "minute",
+      "type": "symptom",
+      "title": "夜间干咳",
+      "source": "manual",
+      "document": null,
+      "facts": [
+        {
+          "key": "summary",
+          "label": "记录内容",
+          "value": "夜间咳嗽影响睡眠，记录咳醒 1 次。",
+          "kind": "entry",
+          "refs": []
+        },
+        {
+          "key": "severity",
+          "label": "程度",
+          "value": "中等",
+          "kind": "entry",
+          "refs": []
+        }
+      ]
+    },
+    {
+      "id": 806,
+      "revision": 1,
+      "at": "2026-11-06T08:30:00",
+      "precision": "minute",
+      "type": "vital",
+      "title": "晨间测量",
+      "source": "manual",
+      "document": null,
+      "facts": [
+        {
+          "key": "summary",
+          "label": "记录内容",
+          "value": "晨间测量",
+          "kind": "entry",
+          "refs": []
+        },
+        {
+          "key": "temperature_c",
+          "label": "体温",
+          "value": "37.4",
+          "kind": "entry",
+          "refs": []
+        },
+        {
+          "key": "pulse_bpm",
+          "label": "静息心率",
+          "value": "84",
+          "kind": "entry",
+          "refs": []
+        }
+      ]
+    },
+    {
+      "id": 805,
+      "revision": 1,
+      "at": "2026-11-05T08:30:00",
+      "precision": "minute",
+      "type": "vital",
+      "title": "晨间测量",
+      "source": "manual",
+      "document": null,
+      "facts": [
+        {
+          "key": "summary",
+          "label": "记录内容",
+          "value": "晨间测量",
+          "kind": "entry",
+          "refs": []
+        },
+        {
+          "key": "temperature_c",
+          "label": "体温",
+          "value": "37.9",
+          "kind": "entry",
+          "refs": []
+        },
+        {
+          "key": "pulse_bpm",
+          "label": "静息心率",
+          "value": "87",
+          "kind": "entry",
+          "refs": []
+        }
+      ]
+    },
+    {
+      "id": 804,
+      "revision": 1,
+      "at": "2026-11-04T08:30:00",
+      "precision": "minute",
+      "type": "vital",
+      "title": "晨间测量",
+      "source": "manual",
+      "document": null,
+      "facts": [
+        {
+          "key": "summary",
+          "label": "记录内容",
+          "value": "晨间测量",
+          "kind": "entry",
+          "refs": []
+        },
+        {
+          "key": "temperature_c",
+          "label": "体温",
+          "value": "38.4",
+          "kind": "entry",
+          "refs": []
+        },
+        {
+          "key": "pulse_bpm",
+          "label": "静息心率",
+          "value": "93",
+          "kind": "entry",
+          "refs": []
+        }
+      ]
+    },
+    {
+      "id": 803,
+      "revision": 1,
+      "at": "2026-11-03T08:30:00",
+      "precision": "minute",
+      "type": "vital",
+      "title": "晨间测量",
+      "source": "manual",
+      "document": null,
+      "facts": [
+        {
+          "key": "summary",
+          "label": "记录内容",
+          "value": "晨间测量",
+          "kind": "entry",
+          "refs": []
+        },
+        {
+          "key": "temperature_c",
+          "label": "体温",
+          "value": "38.1",
+          "kind": "entry",
+          "refs": []
+        },
+        {
+          "key": "pulse_bpm",
+          "label": "静息心率",
+          "value": "91",
+          "kind": "entry",
+          "refs": []
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "revision": 1,
+      "at": "2026-11-03T00:00:00",
+      "precision": "day",
+      "type": "visit",
+      "title": "门诊病历",
+      "source": "document",
+      "document": "sample-3",
+      "facts": [
+        {
+          "key": "hospital",
+          "label": "医疗机构",
+          "value": "云杉示例医院",
+          "kind": "source",
+          "refs": [
+            "p1-l2"
+          ]
+        },
+        {
+          "key": "department",
+          "label": "科室",
+          "value": "全科门诊",
+          "kind": "source",
+          "refs": [
+            "p1-l3"
+          ]
+        },
+        {
+          "key": "chief_complaint",
+          "label": "主诉",
+          "value": "发热伴干咳 2 天，夜间明显。",
+          "kind": "source",
+          "refs": [
+            "p1-l5"
+          ]
+        },
+        {
+          "key": "present_history",
+          "label": "现病史",
+          "value": "夜里咳醒两次，偶有咽部不适。",
+          "kind": "source",
+          "refs": [
+            "p1-l6"
+          ]
+        },
+        {
+          "key": "past_history",
+          "label": "既往史",
+          "value": "否认哮喘病史。",
+          "kind": "source",
+          "refs": [
+            "p1-l7"
+          ]
+        },
+        {
+          "key": "allergies",
+          "label": "过敏史",
+          "value": "未详。",
+          "kind": "source",
+          "refs": [
+            "p1-l8"
+          ]
+        },
+        {
+          "key": "examination",
+          "label": "查体与检查",
+          "value": "体温 38.1 ℃。",
+          "kind": "source",
+          "refs": [
+            "p1-l9"
+          ]
+        },
+        {
+          "key": "diagnosis",
+          "label": "原文诊断",
+          "value": "上呼吸道感染（待排）。",
+          "kind": "source",
+          "refs": [
+            "p1-l10"
+          ]
+        },
+        {
+          "key": "treatment",
+          "label": "诊疗经过 / 用药",
+          "value": "本次未开药。",
+          "kind": "source",
+          "refs": [
+            "p1-l11"
+          ]
+        },
+        {
+          "key": "discharge_advice",
+          "label": "医嘱 / 随访",
+          "value": "记录体温，复诊时携带测量记录。",
+          "kind": "source",
+          "refs": [
+            "p1-l12"
+          ]
+        }
+      ]
+    },
+    {
+      "id": 802,
+      "revision": 1,
+      "at": "2026-11-02T08:30:00",
+      "precision": "minute",
+      "type": "vital",
+      "title": "晨间测量",
+      "source": "manual",
+      "document": null,
+      "facts": [
+        {
+          "key": "summary",
+          "label": "记录内容",
+          "value": "晨间测量",
+          "kind": "entry",
+          "refs": []
+        },
+        {
+          "key": "temperature_c",
+          "label": "体温",
+          "value": "37.5",
+          "kind": "entry",
+          "refs": []
+        },
+        {
+          "key": "pulse_bpm",
+          "label": "静息心率",
+          "value": "85",
+          "kind": "entry",
+          "refs": []
+        }
+      ]
+    }
+  ],
+  "sources": {
+    "sample-3": [
+      {
+        "id": "p1-l1",
+        "page": 1,
+        "text": "【虚构样例 · 无真实患者】",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l2",
+        "page": 1,
+        "text": "云杉示例医院 门诊病历",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l3",
+        "page": 1,
+        "text": "科室：全科门诊",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l4",
+        "page": 1,
+        "text": "就诊日期：2026-11-03",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l5",
+        "page": 1,
+        "text": "主诉：发热伴干咳 2 天，夜间明显。",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l6",
+        "page": 1,
+        "text": "现病史：夜里咳醒两次，偶有咽部不适。",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l7",
+        "page": 1,
+        "text": "既往史：否认哮喘病史。",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l8",
+        "page": 1,
+        "text": "过敏史：未详。",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l9",
+        "page": 1,
+        "text": "查体：体温 38.1 ℃。",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l10",
+        "page": 1,
+        "text": "初步诊断：上呼吸道感染（待排）。",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l11",
+        "page": 1,
+        "text": "处理：本次未开药。",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l12",
+        "page": 1,
+        "text": "医嘱：记录体温，复诊时携带测量记录。",
+        "method": "text",
+        "confidence": null
+      }
+    ],
+    "sample-8": [
+      {
+        "id": "p1-l1",
+        "page": 1,
+        "text": "【虚构样例 · 无真实患者】",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l2",
+        "page": 1,
+        "text": "云杉示例医院 门诊病历",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l3",
+        "page": 1,
+        "text": "科室：呼吸内科",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l4",
+        "page": 1,
+        "text": "就诊日期：2026-11-08",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l5",
+        "page": 1,
+        "text": "主诉：发热已缓解，仍有阵发性干咳。",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l6",
+        "page": 1,
+        "text": "现病史：白天咳嗽减少，夜间仍有咳嗽。",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l7",
+        "page": 1,
+        "text": "过敏史：自述花粉过敏。",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l8",
+        "page": 1,
+        "text": "查体：体温 37.0 ℃。",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l9",
+        "page": 1,
+        "text": "初步诊断：咳嗽原因待查。",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l10",
+        "page": 1,
+        "text": "处理：未新增用药。",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l11",
+        "page": 1,
+        "text": "医嘱：下次复诊时带上既往检查报告。",
+        "method": "text",
+        "confidence": null
+      }
+    ],
+    "sample-15": [
+      {
+        "id": "p1-l1",
+        "page": 1,
+        "text": "【虚构样例 · 无真实患者】",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l2",
+        "page": 1,
+        "text": "云杉示例医院 门诊病历",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l3",
+        "page": 1,
+        "text": "科室：呼吸内科",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l4",
+        "page": 1,
+        "text": "就诊日期：2026-11-15",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l5",
+        "page": 1,
+        "text": "主诉：偶有干咳，夜间不再咳醒。",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l6",
+        "page": 1,
+        "text": "现病史：近三天仅晨起时偶尔咳嗽，未再发热。",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l7",
+        "page": 1,
+        "text": "过敏史：自述花粉过敏。",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l8",
+        "page": 1,
+        "text": "查体：体温 36.6 ℃。",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l9",
+        "page": 1,
+        "text": "处理：本次未调整用药。",
+        "method": "text",
+        "confidence": null
+      },
+      {
+        "id": "p1-l10",
+        "page": 1,
+        "text": "医嘱：复诊时带上体温记录和既往检查报告。",
+        "method": "text",
+        "confidence": null
+      }
+    ]
+  },
+  "limited": false
+}

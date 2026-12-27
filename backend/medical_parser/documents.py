@@ -51,7 +51,7 @@ def _ocr(data: bytes, page: int) -> list[SourceLine]:
         # RapidOCR owns reusable ONNX sessions. Serialize calls to the shared engine.
         with _ocr_lock:
             if _ocr_engine is None:
-                _ocr_engine = RapidOCR()
+                _ocr_engine = RapidOCR(intra_op_num_threads=2, inter_op_num_threads=1)
             result, _ = _ocr_engine(data)
     except ParserError:
         raise
@@ -119,10 +119,18 @@ def _docx(data: bytes) -> list[SourceLine]:
                 raise ParserError("不支持此 Word 文档格式。")
             root = ElementTree.fromstring(xml)
             ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
-            # Includes paragraphs inside tables in source order, without duplicate nested text.
-            paragraphs = ["".join(node.text or "" for node in p.findall(".//w:t", ns))
-                          for p in root.findall(".//w:p", ns)]
-            return _lines("\n".join(paragraphs), 1, "docx")
+            # Each row is one evidence line. Preserve cell boundaries so a
+            # label cannot accidentally consume the next row's value.
+            def blocks(parent):
+                for child in parent:
+                    if child.tag == "{" + ns["w"] + "}p":
+                        yield "".join(node.text or "" for node in child.findall(".//w:t", ns))
+                    elif child.tag == "{" + ns["w"] + "}tr":
+                        cells = [" ".join(blocks(cell)).strip() for cell in child.findall("w:tc", ns)]
+                        yield "\t".join(cells)
+                    else:
+                        yield from blocks(child)
+            return _lines("\n".join(blocks(root)), 1, "docx")
     except ParserError:
         raise
     except Exception as exc:

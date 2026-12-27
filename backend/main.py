@@ -17,6 +17,7 @@ from core.runtime import ROOT, agents_enabled, enabled, validate_config
 from core.auth_core.middleware import production, trusted_origin
 from api import (admin_router, auth_router, conversation_router, health_record_router,
                  medical_document_router, note_router, system_router, todo_router)
+from api.evidence_api import evidence_router
 from service.service_manager import service_manager
 
 logger = logging.getLogger("aide")
@@ -126,7 +127,7 @@ async def web_policy(request: Request, call_next):
 
 
 for router in (system_router, auth_router, admin_router, conversation_router, note_router,
-               todo_router, health_record_router, medical_document_router):
+               todo_router, health_record_router, medical_document_router, evidence_router):
     app.include_router(router, prefix="/api")
 
 if agents_enabled():

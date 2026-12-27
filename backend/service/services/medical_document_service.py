@@ -73,8 +73,15 @@ class MedicalDocumentService:
             session.delete(row)
             session.commit()
 
+    def _replay(self, row, fields, observed_date):
+        data = self._serialize(row)
+        if data["reviewed"] != {"fields": fields, "observed_date": observed_date.isoformat()}:
+            raise ParserError("病历已由其他窗口确认，当前修改尚未保存。请重新打开查看。", 409)
+        return data
+
     def confirm(self, user_id: int, public_id: str, fields: dict[str, str], observed_date: date) -> dict:
-        if set(fields) != set(FIELD_LABELS) or any(len(value) > 4000 for value in fields.values()):
+        if (set(fields) != set(FIELD_LABELS) or any(len(value) > 4000 for value in fields.values())
+                or sum(map(len, fields.values())) > 40000):
             raise ParserError("病历字段不完整或过长，请刷新后重试。")
         if not any(fields[k].strip() for k in ("chief_complaint", "diagnosis", "present_history", "treatment", "discharge_advice")):
             raise ParserError("请至少保留一项病历内容后再保存。")
@@ -83,7 +90,7 @@ class MedicalDocumentService:
             if row is None:
                 raise ParserError("病历解析记录不存在。", 404)
             if row.status == "confirmed":
-                return self._serialize(row)
+                return self._replay(row, fields, observed_date)
             # Conditional UPDATE also serializes competing confirmations on SQLite.
             claim = session.execute(update(MedicalDocument).where(
                 MedicalDocument.id == row.id, MedicalDocument.status == "review",
@@ -93,7 +100,7 @@ class MedicalDocumentService:
                 session.expire_all()
                 row = session.query(MedicalDocument).filter_by(user_id=user_id, public_id=public_id).first()
                 if row and row.status == "confirmed":
-                    return self._serialize(row)
+                    return self._replay(row, fields, observed_date)
                 raise ParserError("记录正在保存，请稍后重新打开。", 409)
             result = json.loads(row.result_json)
             label = "出院小结" if result["document_type"] == "discharge" else "门诊病历" if result["document_type"] == "outpatient" else "病历记录"

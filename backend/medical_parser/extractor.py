@@ -11,12 +11,13 @@ def _compact(value: str) -> str:
     return re.sub(r"\s+", "", value)
 
 
-def ground_result(raw: dict, lines: list[SourceLine]) -> dict:
+def ground_result(raw: dict, lines: list[SourceLine], *, local_spans: dict[str, str] | None = None) -> dict:
     try:
         result = ModelExtraction.model_validate(raw)
     except Exception as exc:
         raise ParserError("模型返回的字段格式不完整，请重试。", 502) from exc
     lookup = {line.id: line for line in lines}
+    positions = {line.id: i for i, line in enumerate(lines)}
     warnings = []
     fields = {}
     for key, label in FIELD_LABELS.items():
@@ -28,12 +29,19 @@ def ground_result(raw: dict, lines: list[SourceLine]) -> dict:
             value = re.sub(rf"^{re.escape(label)}\s*[:：]\s*", "", value)
         ids = list(dict.fromkeys(field.line_ids)) if field else []
         evidence = [lookup[line_id] for line_id in ids if line_id in lookup]
-        supported = (len(evidence) == len(ids) and bool(evidence)
+        consecutive = all(positions[right.id] == positions[left.id] + 1
+                          for left, right in zip(evidence, evidence[1:]))
+        supported = (len(evidence) == len(ids) and bool(evidence) and consecutive
                      and _compact(value) in _compact("\n".join(line.text for line in evidence)))
-        if key in {"present_history", "past_history", "allergies", "examination", "diagnosis", "treatment", "discharge_advice"}:
+        if key in {"chief_complaint", "present_history", "past_history", "allergies", "examination", "diagnosis", "treatment", "discharge_advice"}:
             qualifiers = ("否认", "未见", "未发现", "待排", "疑似", "考虑", "可能", "无", "未", "不详")
             source = "\n".join(line.text for line in evidence)
-            if any(word in source and word not in value for word in qualifiers):
+            # Sibling table cells may contain independent negations. Only the
+            # deterministic heading parser can narrow the qualifier check.
+            span = (local_spans or {}).get(key)
+            if span and span in source and value in span:
+                source = span
+            if any(_compact(source).count(word) > _compact(value).count(word) for word in qualifiers):
                 supported = False
         if value and not supported:
             warnings.append(f"{label}缺少可核对的原文依据，已留空，请手动补充。")
@@ -53,6 +61,10 @@ def ground_result(raw: dict, lines: list[SourceLine]) -> dict:
 
 
 async def extract_record(lines: list[SourceLine]) -> dict:
+    from core.runtime import parser_mode
+    if parser_mode() == "local":
+        from .local import extract_local
+        return extract_local(lines)
     from openai import AsyncOpenAI
     key = os.getenv("MEDICAL_PARSER_API_KEY") or os.getenv("OPENAI_API_KEY")
     base_url = os.getenv("MEDICAL_PARSER_BASE_URL") or os.getenv("OPENAI_API_BASE_URL", "https://api.openai.com/v1")
