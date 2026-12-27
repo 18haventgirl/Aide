@@ -30,11 +30,11 @@ for (const result of [worker, page]) {
   assert.equal(result.outputFiles.length, 1, 'Unexpected external asset');
   for (const path of Object.keys(result.metafile.inputs)) {
     assert.doesNotMatch(path.replaceAll('\\', '/'),
-      /^src\/(services\/|store\/|pages\/|studio\/account\.|lib\/websocket\.|components\/health-record-dialogs\.)|node_modules\/(axios|pdfjs-dist)\//,
+      /^src\/(assistant\/(api\.|PersonalSpace\.|Planner\.|Plans\.|Memory\.)|services\/|store\/|pages\/|studio\/account\.|lib\/websocket\.|components\/health-record-dialogs\.)|node_modules\/(axios|pdfjs-dist)\//,
       'Private code must not be included in the portfolio file: ' + path);
   }
 }
-const styles = (await Promise.all(['src/index.css', 'src/studio/studio.css'].map(load))).join('\n');
+const styles = (await Promise.all(['src/index.css', 'src/studio/studio.css', 'src/assistant/assistant.css'].map(load))).join('\n');
 const expanded = await postcss([tailwindcss(join(root, 'tailwind.config.js')), autoprefixer])
   .process(styles, { from: join(root, 'src/index.css') });
 const { code: css } = await transform(expanded.css, { loader: 'css', charset: 'utf8', minify: true });
@@ -49,7 +49,7 @@ const html = `<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="${policy}">
-<title>Aide · 个人健康档案 · 离线示例</title>
+<title>Aide · 个人 AI 助理 · 离线示例</title>
 <link rel="icon" href="${logo}">
 <style>${css}</style>
 </head>

@@ -23,6 +23,17 @@ try {
   const click = (name, root = page) => root.getByRole('button', { name, exact: typeof name === 'string' }).click();
   const visible = locator => locator.waitFor({ state: 'visible' });
   await page.goto(file.href);
+  await visible(page.getByText('虚构示例', { exact: true }));
+  assert.equal(await page.getByText('登录个人空间').count(), 0);
+  await click('英语复习');
+  await visible(page.getByText('这周开始复习英语'));
+  await page.getByLabel('这次参考这条记忆').uncheck();
+  await visible(page.getByText(/使用默认时段/));
+  await click('确认示例计划');
+  await click('查看示例草稿');
+  await click('保存示例笔记并完成', dialog);
+  await visible(page.getByText(/已完成 1 \/ 4 步/));
+  await page.getByRole('link', { name: '体验健康档案' }).click();
   await visible(page.getByText('找到 3 条相关记录'));
   await visible(page.getByRole('link', { name: '代码与部署说明' }));
   assert.equal(await page.getByText('登录个人空间').count(), 0);
@@ -53,10 +64,12 @@ try {
   await click('就诊对比');
   await visible(page.getByRole('button', { name: /离线演示已更正/ }));
   await page.reload();
+  await visible(page.getByText('周五前准备一场项目分享'));
+  await page.getByRole('link', { name: '体验健康档案' }).click();
   await visible(page.getByText(/20 条记录/));
   assert.deepEqual(requests, [], 'The attachment must not depend on network or sibling files');
   assert.deepEqual(errors, []);
-  console.log('PASS  Offline file, worker, source review, export, mobile import, compare and reset. No network requests.');
+  console.log('PASS  Offline assistant, schedule preferences, execution, worker, source review, export, mobile import, compare and reset. No network requests.');
 } finally {
   await browser.close();
 }

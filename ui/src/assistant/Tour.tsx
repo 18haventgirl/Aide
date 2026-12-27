@@ -4,7 +4,7 @@ import { ArrowRight, Brain, CalendarDays, Check, CheckCircle2, Circle, Clock3, F
 import { AppLogo } from '../components/app-logo';
 import { Modal } from '../studio/Reader';
 import { addDays, interval, quickDraft, type Slot } from './domain';
-import { Brief, SectionHeading } from './Today';
+import { Brief, SectionHeading } from './Brief';
 
 const stories = [
   { name: '项目分享', goal: '周五前准备一场项目分享', first: '面向第一次接触项目的同事，用一个真实问题引出方案。\n\n一、以前怎样解决，哪里最花时间？\n二、用一个具体例子演示新的做法。\n三、比较过程和结果，说明还需要验证的部分。' },
@@ -13,8 +13,8 @@ const stories = [
 ];
 const now = '2026-04-13T08:30:00';
 
-function Sample({ initial = 0 }: { initial?: number }) {
-  const [story, choose] = useState(initial);
+function Sample({ offline }: { offline: boolean }) {
+  const [story, choose] = useState(0);
   const [remember, toggle] = useState(true);
   const [started, start] = useState(false);
   const [done, setDone] = useState(0);
@@ -71,7 +71,7 @@ function Sample({ initial = 0 }: { initial?: number }) {
           <div className="pa-hint">{remember ? '按这个习惯安排在 19:00 至 19:45。' : '使用默认时段 09:00 至 10:00。'}共需 {day + 1} 天。</div>
         </section>
         <section className="pa-card pa-start"><h2>这是虚构示例</h2>
-          <p>体验按记忆排程、确认和完成步骤。内容仅保留在当前页面，不调用模型。登录后可使用个人空间。</p>
+          <p>体验按记忆排程、确认和完成步骤。内容仅保留在当前页面，不调用模型。{offline ? '离线版无需账号，刷新后重置。' : '登录后可使用个人空间。'}</p>
           <Link className="pa-plain" to="/demo">体验健康档案 <ArrowRight size={16} /></Link>
         </section>
       </div>
@@ -84,12 +84,14 @@ function Sample({ initial = 0 }: { initial?: number }) {
   </div>;
 }
 
-export default function Tour({ signedIn }: { signedIn: boolean }) {
+export default function Tour({ signedIn, offline = false }: { signedIn: boolean; offline?: boolean }) {
   return <div className="app-shell a-shell pa-tour">
     <header><div className="pa-wrap pa-between">
       <div className="pa-row"><AppLogo /><span className="pa-tag">虚构示例</span></div>
-      <Link className="a-btn a-primary" to={signedIn ? '/workspace' : '/login'}>{signedIn ? '返回个人空间' : '登录个人空间'}<ArrowRight size={16} /></Link>
+      {offline ? <a className="a-btn a-primary" href="https://github.com/18haventgirl/Aide/tree/feature/aide-personal-agent"
+        target="_blank" rel="noreferrer noopener">查看项目<ArrowRight size={16} /></a> :
+        <Link className="a-btn a-primary" to={signedIn ? '/workspace' : '/login'}>{signedIn ? '返回个人空间' : '登录个人空间'}<ArrowRight size={16} /></Link>}
     </div></header>
-    <main className="pa-scroll"><div className="pa-wrap"><Sample /></div></main>
+    <main className="pa-scroll"><div className="pa-wrap"><Sample offline={offline} /></div></main>
   </div>;
 }

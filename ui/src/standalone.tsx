@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { MemoryRouter } from 'react-router-dom';
+import Tour from './assistant/Tour';
+import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import ErrorBoundary from './components/ErrorBoundary';
 import { Studio, type StudioView } from './studio/Studio';
 import { Navigation, type Page } from './studio/Navigation';
@@ -24,5 +25,8 @@ export function Standalone() {
 }
 
 createRoot(document.getElementById('root')!).render(
-  <ErrorBoundary><MemoryRouter><Standalone /></MemoryRouter></ErrorBoundary>,
+  <ErrorBoundary><MemoryRouter><Routes>
+    <Route path="/demo" element={<Standalone />} />
+    <Route path="*" element={<Tour signedIn={false} offline />} />
+  </Routes></MemoryRouter></ErrorBoundary>,
 );

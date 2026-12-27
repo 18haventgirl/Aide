@@ -72,7 +72,7 @@ export function Navigation({ children, width, page, select, total, demo, usernam
       <button onClick={() => { show(false); reset(); }}><RefreshCcw size={14} />重置示例</button>
     </div>}
     <button onClick={() => { show(false); explain(true); }}><Info size={18} />使用说明</button>
-    {!demo && <Link className="a-nav-link" to="/try"><LayoutGrid size={18} />体验示例</Link>}
+    <Link className="a-nav-link" to="/try"><LayoutGrid size={18} />{demo ? '个人助理示例' : '体验示例'}</Link>
     {standalone ? <a className="a-login" href="https://github.com/18haventgirl/Aide/tree/feature/aide-personal-agent"
       target="_blank" rel="noreferrer noopener">代码与部署说明<ArrowRight size={16} /></a>
       : demo ? <Link to={username ? '/workspace' : '/login'} className="a-login">

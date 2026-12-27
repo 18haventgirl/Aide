@@ -64,7 +64,7 @@ async def lifespan(app: FastAPI):
             service_manager.close()
 
 
-app = FastAPI(title="Aide", version="2.0.0", lifespan=lifespan,
+app = FastAPI(title="Aide", version="3.0.0", lifespan=lifespan,
               docs_url=None if production() else "/docs", redoc_url=None,
               openapi_url=None if production() else "/openapi.json")
 

@@ -1,20 +1,8 @@
-import { useState, type ReactNode } from 'react';
-import { ArrowRight, BellOff, BookHeart, Brain, CalendarCheck2, CalendarClock, Check, CheckCircle2, ChevronRight, Circle, Clock3, Compass, FilePenLine, Goal, ListChecks, MessageCircle, Plus, Sparkles, Sunrise } from 'lucide-react';
-import { categories, dateTime, examples, greeting, interval, monthDay, weekday, type Plan, type Step, type Todo, type Workspace } from './domain';
+import { useState } from 'react';
+import { ArrowRight, BellOff, BookHeart, Brain, CalendarCheck2, CalendarClock, Check, CheckCircle2, ChevronRight, Circle, Clock3, Compass, FilePenLine, Goal, ListChecks, MessageCircle, Plus, Sparkles } from 'lucide-react';
+import { categories, dateTime, examples, interval, type Plan, type Step, type Todo, type Workspace } from './domain';
 import { PlanRow, type Actions } from './Plans';
-import { Sky } from './Sky';
-
-export function Brief({ now, user, caption, children }: { now: string; user: string; caption: string; children: ReactNode }) {
-  return <section className="pa-hero">
-    <Sky />
-    <div className="pa-hello">
-      <div className="pa-row"><Sunrise size={17} />{monthDay(now)}&ensp;星期{weekday(now)}</div>
-      <h1>{greeting(now)}，{user}</h1>
-      <p>{caption}</p>
-    </div>
-    {children}
-  </section>;
-}
+import { Brief, SectionHeading } from './Brief';
 
 function Composer({ plan, chat, remember }: { plan: (value: string) => void; chat?: (value: string) => void; remember: (value: string) => void }) {
   const [text, setText] = useState('');
@@ -34,13 +22,6 @@ function Composer({ plan, chat, remember }: { plan: (value: string) => void; cha
       </div>
     </div>
     {hint && <div className="pa-suggestions">{examples.map(e => <button key={e} onClick={() => { setText(e); showHint(false); }}>{e}<ArrowRight size={14} /></button>)}</div>}
-  </div>;
-}
-
-export function SectionHeading({ title, icon, more, click }: { title: string; icon: ReactNode; more?: string; click?: () => void }) {
-  return <div className="pa-between pa-section-head">
-    <h2>{icon}{title}</h2>
-    {click && <button className="pa-plain" onClick={click}>{more}<ChevronRight size={15} /></button>}
   </div>;
 }
 
