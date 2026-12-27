@@ -6,8 +6,9 @@ import type { Message } from "../lib/types";
 import { readCitations, writeReceiptLabels } from '../lib/chat-payload';
 import { ChatMarkdown } from "./ChatMarkdown";
 import type { WebSocketConnectionStatus } from "../lib/websocket";
-import { CircleAlert, CheckCircle2, PencilLine, WifiOff, Send, History, Loader2, Bot, FileText, CheckSquare, MessageCircle, ArrowUpRight, User as UserIcon } from "lucide-react";
-import { WorkspaceHeader } from './workspace-header';
+import { CircleAlert, CheckCircle2, PencilLine, WifiOff, ArrowUp, History, Loader2, FileText, CheckSquare, MessageCircle, ArrowUpRight, Copy, Check, BookHeart, ListPlus, Plus, ShieldCheck, Wrench } from "lucide-react";
+import { AppLogo } from './app-logo';
+import { Sky } from '../assistant/Sky';
 import { Button } from './ui/button';
 import { ConversationList } from "./ConversationList";
 import { useAppSelector } from "../store/hooks";
@@ -39,6 +40,20 @@ function ReplyStatus() {
   return <span role="status">{waiting ? '仍在等待模型回复，你可以继续等待或停止本轮。' : '正在等待模型回复…'}</span>;
 }
 
+function CopyReply({ value }: { value: string }) {
+  const [result, show] = useState<'ok' | 'error'>();
+  useEffect(() => {
+    if (!result) return;
+    const timer = setTimeout(() => show(undefined), 2000);
+    return () => clearTimeout(timer);
+  }, [result]);
+  return <button onClick={async () => {
+    try { await navigator.clipboard.writeText(value); show('ok'); }
+    catch { show('error'); }
+  }}>{result === 'ok' ? <Check size={14} /> : <Copy size={14} />}
+    {result === 'ok' ? '已复制' : result === 'error' ? '请手动复制' : '复制'}</button>;
+}
+
 export function Chat({
   target, textTarget, messages, remember, plan, prompt, memories = [], onSendMessage, isLoading, streamingResponse, onStop,
   wsStatus = 'disconnected', conversationId, onSelectConversation, conversationListKey,
@@ -56,7 +71,7 @@ export function Chat({
   const [showConversationList, setShowConversationList] = useState(false);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "instant" });
+    messagesEndRef.current?.scrollIntoView({ behavior: "instant", block: "end" });
   }, [messages, streamingResponse]);
 
   useEffect(() => {
@@ -76,7 +91,7 @@ export function Chat({
   }, [inputText, onSendMessage, wsStatus, isLoading, textOnly, selected, memories]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey && !isComposing) {
+    if (e.key === "Enter" && !e.shiftKey && !isComposing && !e.nativeEvent.isComposing) {
       e.preventDefault();
       handleSend();
     }
@@ -84,27 +99,34 @@ export function Chat({
 
   const connected = wsStatus === 'connected';
 
+  const empty = !messages.length && !streamingResponse && !isLoading;
+  const prompts = textOnly ? [
+    { title: '拆解计划', text: '帮我把周末的读书计划分成三个步骤', icon: CheckSquare },
+    { title: '整理思路', text: '我想准备一次简短的分享，请先问我三个问题', icon: FileText },
+    { title: '聊聊近况', text: '今天我想随便聊一聊', icon: MessageCircle },
+  ] : [
+    { title: '整理待办', text: '帮我整理今天需要完成的事情', icon: CheckSquare },
+    { title: '记录灵感', text: '帮我把接下来的想法整理成笔记', icon: FileText },
+    { title: '聊聊近况', text: '我想记录一下最近的身体状况', icon: MessageCircle },
+  ];
+  function changeConversation(id: string) {
+    select([]); onSelectConversation?.(id); setShowConversationList(false);
+  }
   return (
-    <div className="relative flex h-full min-h-0 flex-col">
-      <WorkspaceHeader title="智能对话" description={activeTarget
-        ? `${activeTarget.origin} · ${activeTarget.model}。${textOnly
-          ? '发送本轮内容、勾选的记忆及相关历史，不调用工具。'
-          : '发送本轮内容、相关历史及调用的工具结果。'}请勿输入敏感信息。`
-        : '消息会发送到已配置的模型服务，请勿输入敏感信息。'} actions={<>
-        {textTarget && (
-          <div role="group" aria-label="对话模式" className="flex gap-0.5 rounded-xl border bg-muted p-1">
-            {([true, false] as const).map(plain => (
-              <button key={String(plain)} type="button" aria-pressed={textOnly === plain}
-                disabled={isLoading} onClick={() => { setToolsSelected(!plain); select([]); }}
-                className={`rounded-lg px-3 py-1.5 text-sm font-medium disabled:opacity-60 ${textOnly === plain
-                  ? 'bg-background text-primary shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
-                {plain ? '纯对话' : '工具助手'}
-              </button>
-            ))}
-          </div>
-        )}
-        <Button variant="outline" size="sm" onClick={() => setShowConversationList(true)}><History className="h-4 w-4" />会话记录</Button>
-      </>} />
+    <div className="pa-chat" data-empty={empty}>
+      <header className="workspace-header">
+        <div className="pa-chat-title"><h1>智能对话</h1>
+          {activeTarget && <span className="pa-model" data-connected={connected}>
+            <i aria-hidden="true" />{activeTarget.model}
+          </span>}
+        </div>
+        <div className="pa-row">
+          <button className="pa-plain" aria-label="会话记录" title="会话记录" onClick={() => setShowConversationList(true)}>
+            <History size={17} /><span>会话记录</span></button>
+          <button className="a-btn" aria-label="新建对话" title="新建对话" disabled={isLoading || (!conversationId && !messages.length)}
+            onClick={() => changeConversation('new')}><Plus size={17} /><span>新建对话</span></button>
+        </div>
+      </header>
 
       {/* Connection warning */}
       {!connected && (
@@ -114,34 +136,14 @@ export function Chat({
         </div>
       )}
 
-      {/* Messages */}
-      <div className="min-h-0 flex-1 overflow-y-auto scrollbar-thin px-5 py-4 sm:px-8">
-        {messages.length === 0 && !streamingResponse && (
-          <div className="mx-auto flex min-h-full max-w-3xl flex-col items-center justify-center py-8 text-center">
-            <span className="mb-6 flex h-14 w-14 items-center justify-center rounded-2xl border border-primary/10 bg-primary/5 text-primary"><Bot className="h-7 w-7" strokeWidth={1.5} /></span>
-            <p className="mb-3 text-sm font-medium tracking-[0.12em] text-muted-foreground">AIDE · 个人助理</p>
-            <h2 className="text-[1.75rem] font-semibold tracking-tight sm:text-3xl">{textOnly ? '想从什么话题开始？' : '从今天想记录的事开始'}</h2>
-            <p className="mt-3 max-w-md text-base leading-7 text-muted-foreground">{textOnly
-              ? '直接提问或接着上次的话题聊。需要读写笔记或待办时，请选择工具助手。'
-              : '整理待办、留下灵感，也能回顾就诊与身体状况。'}</p>
-            <div className="mt-8 grid w-full gap-3 text-left sm:grid-cols-3">
-              {(textOnly ? [
-                { title: '拆解计划', text: '帮我把周末的读书计划分成三个步骤', icon: CheckSquare },
-                { title: '整理思路', text: '我想准备一次简短的分享，请先问我三个问题', icon: FileText },
-                { title: '聊聊近况', text: '今天我想随便聊一聊', icon: MessageCircle },
-              ] : [
-                { title: '整理待办', text: '帮我整理今天需要完成的事情', icon: CheckSquare },
-                { title: '记录灵感', text: '帮我把接下来的想法整理成笔记', icon: FileText },
-                { title: '聊聊近况', text: '我想记录一下最近的身体状况', icon: MessageCircle },
-              ]).map(({ title, text, icon: Icon }) => <button key={title} onClick={() => setInputText(text)} disabled={!connected} className="surface-card group p-4 text-left transition-colors hover:border-primary/30 disabled:opacity-60">
-                <span className="flex items-center justify-between text-primary"><Icon className="h-5 w-5" strokeWidth={1.5} /><ArrowUpRight className="h-4 w-4 text-slate-300 group-hover:text-primary" /></span>
-                <span className="mt-3 block text-base font-medium">{title}</span><span className="mt-1 block text-sm leading-6 text-muted-foreground">{text}</span>
-              </button>)}
-            </div>
-          </div>
-        )}
-        <div className="mx-auto max-w-4xl">
-
+      <div className="pa-chat-content">
+        {empty ? <div className="pa-chat-intro">
+          <div className="pa-chat-postcard"><Sky className="pa-chat-scenery" /></div>
+          <h2>{textOnly ? '今天想聊些什么？' : '需要我帮你做什么？'}</h2>
+          <p>{!textOnly ? '可以读写笔记、整理待办，也能帮你回顾健康记录。' :
+            memories.some(m => m.enabled) ? '分享一个想法，或选几条记忆，让回答更贴合你。' : '告诉我最近在忙什么，我们一起理清思路。'}</p>
+        </div> : <div className="pa-thread scrollbar-thin">
+        <div className="pa-transcript">
         {messages.map((msg, idx) => {
           if (msg.type === 'system') {
             const last = messages[idx - 1];
@@ -168,9 +170,7 @@ export function Chat({
           return (
             <div key={msg.id || idx} className={`flex mb-4 msg-enter ${isUser ? 'justify-end' : 'justify-start'}`} style={{ animationDelay: `${Math.min(idx * 30, 300)}ms` }}>
               {!isUser && (
-                <div className="w-7 h-7 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0 mr-2.5 mt-0.5">
-                  <Bot className="w-4 h-4 text-primary" />
-                </div>
+                <div className="pa-author"><AppLogo compact /></div>
               )}
               <div className={`min-w-0 ${isUser ? 'max-w-[86%] sm:max-w-[78%]' : 'max-w-[92%] sm:max-w-[85%]'} overflow-hidden px-4 py-3 text-base leading-7 break-words ${
                 isUser
@@ -179,8 +179,9 @@ export function Chat({
               }`}>
                 <ChatMarkdown content={msg.content} />
                 {msg.content.trim() && <div className="pa-message-actions">
-                  {remember && <button onClick={() => remember(msg.content)}>存为记忆</button>}
-                  {plan && <button onClick={() => plan(msg.content)}>转成计划</button>}
+                  <CopyReply value={msg.content} />
+                  {remember && <button onClick={() => remember(msg.content)}><BookHeart size={14} />存为记忆</button>}
+                  {plan && <button onClick={() => plan(msg.content)}><ListPlus size={14} />转成计划</button>}
                 </div>}
                 {!isUser && receipts.length > 0 && (
                   <div className="mt-3 flex items-center gap-2 border-t pt-2 text-xs text-primary">
@@ -211,11 +212,6 @@ export function Chat({
                   </div>
                 )}
               </div>
-              {isUser && (
-                <div className="w-7 h-7 rounded-full bg-primary flex items-center justify-center flex-shrink-0 ml-2.5 mt-0.5">
-                  <UserIcon className="w-4 h-4 text-white" />
-                </div>
-              )}
             </div>
           );
         })}
@@ -223,9 +219,7 @@ export function Chat({
         {/* Streaming response */}
         {streamingResponse && (
           <div className="flex mb-4 justify-start animate-fade-in">
-            <div className="w-7 h-7 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0 mr-2.5 mt-0.5">
-              <Bot className="w-4 h-4 text-primary" />
-            </div>
+            <div className="pa-author"><AppLogo compact /></div>
             <div className="min-w-0 max-w-[92%] sm:max-w-[85%] overflow-hidden px-4 py-3 msg-streaming text-base leading-7 break-words">
               <div className="flex items-center gap-2 mb-2 text-xs text-primary/70 font-medium">
                 <div className="flex gap-1">
@@ -244,9 +238,7 @@ export function Chat({
         {/* Loading skeleton */}
         {isLoading && !streamingResponse && (
           <div className="flex mb-4 justify-start animate-fade-in">
-            <div className="w-7 h-7 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0 mr-2.5 mt-0.5">
-              <Bot className="w-4 h-4 text-primary" />
-            </div>
+            <div className="pa-author"><AppLogo compact /></div>
             <div className="max-w-[78%] px-5 py-3 msg-ai">
               <div className="flex items-center gap-2 text-sm text-muted-foreground">
                 <Loader2 className="w-4 h-4 animate-spin text-primary" />
@@ -257,51 +249,47 @@ export function Chat({
         )}
         <div ref={messagesEndRef} />
         </div>
-      </div>
-
-      {/* Input area */}
-      <div className="shrink-0 px-5 pb-5 pt-3 sm:px-8">
-        {textOnly && <div className="mx-auto max-w-4xl">
-          <MemoryPicker items={memories} query={inputText} value={selected} change={select} disabled={isLoading} compact />
-        </div>}
-        <div className="chat-input-container mx-auto max-w-4xl">
-          <div className="flex items-end gap-1.5">
-            <textarea
-              ref={composer}
-              aria-label="聊天消息"
-              rows={2}
-              placeholder={connected ? "输入消息，Enter 发送，Shift + Enter 换行" : "等待聊天服务连接…"}
-              className={`min-w-0 flex-1 resize-none bg-transparent px-3 py-2.5 text-base leading-7 outline-none placeholder:text-muted-foreground min-h-[48px] max-h-[144px] ${
-                !connected && 'text-muted-foreground/50'
-              }`}
-              value={inputText}
-              onChange={e => setInputText(e.target.value)}
-              onKeyDown={handleKeyDown}
-              onCompositionStart={() => setIsComposing(true)}
-              onCompositionEnd={() => setIsComposing(false)}
-              disabled={!connected}
-            />
-            {onStop ? <Button variant="outline" aria-label="停止生成" onClick={onStop}>停止</Button> : <button
-              aria-label="发送消息"
-              disabled={!connected || !inputText.trim() || isLoading}
-              onClick={handleSend}
-              className={`h-10 w-10 flex items-center justify-center rounded-xl transition-all duration-200 flex-shrink-0 ${
-                connected && inputText.trim()
-                  ? 'bg-primary text-white hover:bg-primary/90'
-                  : 'bg-muted text-muted-foreground cursor-not-allowed'
-              }`}
-            >
-              <Send className="w-4 h-4" />
-            </button>}
+      </div>}
+      <div className="pa-chat-base">
+        <div className="pa-prompt">
+          <textarea ref={composer} aria-label="聊天消息" rows={2}
+            placeholder={connected ? '给 Aide 发消息…' : '等待聊天服务连接…'} value={inputText}
+            onChange={e => setInputText(e.target.value)} onKeyDown={handleKeyDown}
+            onCompositionStart={() => setIsComposing(true)} onCompositionEnd={() => setIsComposing(false)}
+            disabled={!connected} />
+          {textOnly && <MemoryPicker items={memories} query={inputText} value={selected} change={select} disabled={isLoading} compact />}
+          <div className="pa-between pa-chat-controls">
+            {textTarget ? <div role="group" aria-label="对话模式" className="pa-modes">
+              {([true, false] as const).map(plain => (
+                <button key={String(plain)} type="button" aria-pressed={textOnly === plain}
+                  disabled={isLoading} onClick={() => { setToolsSelected(!plain); select([]); }}>
+                  {plain ? <><MessageCircle size={15} />纯对话</> : <><Wrench size={15} />工具助手</>}
+                </button>
+              ))}
+            </div> : <span className="pa-row pa-meta"><Wrench size={15} />工具助手</span>}
+            <div className="pa-row"><small>Shift + Enter 换行</small>
+              {onStop ? <button className="pa-send pa-stop" aria-label="停止生成" title="停止生成" onClick={onStop}><i /></button> :
+                <button className="pa-send" aria-label="发送消息" title="发送消息" disabled={!connected || !inputText.trim() || isLoading}
+                  onClick={handleSend}><ArrowUp size={21} /></button>}
+            </div>
           </div>
         </div>
+        {empty && <div className="pa-icebreakers">
+          {prompts.map(({ title, text, icon: Icon }) => <button key={title} onClick={() => { setInputText(text); composer.current?.focus(); }} disabled={!connected}>
+            <Icon size={16} />{title}<ArrowUpRight size={14} />
+          </button>)}
+        </div>}
+        <div className="pa-model-privacy"><ShieldCheck size={14} /><span>
+          {activeTarget ? (textOnly ? '本轮消息、相关历史和所选记忆将发送至 ' : '本轮消息、相关历史和工具结果将发送至 ') + activeTarget.origin
+            : '消息会发送到已配置的模型服务'}。请勿输入敏感信息。</span></div>
+      </div>
       </div>
 
       {/* Conversation List Drawer */}
       <ConversationList
         isOpen={showConversationList}
         onClose={() => setShowConversationList(false)}
-        onSelectConversation={(id) => { select([]); onSelectConversation?.(id); setShowConversationList(false); }}
+        onSelectConversation={changeConversation}
         currentConversationId={conversationId || null}
         userId={user?.user_id ? parseInt(String(user.user_id)) : 1}
         refreshKey={conversationListKey}

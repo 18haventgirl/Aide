@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Bot, Brain, CalendarDays, Sunrise, Columns2, Info, LayoutGrid, ListChecks, LogOut, Menu, MessageCircle, NotebookPen, RefreshCcw, ScanLine, ShieldCheck } from 'lucide-react';
+import { ArrowRight, Bot, Brain, CalendarDays, ChevronDown, PanelLeftClose, PanelLeftOpen, Search, Sunrise, Columns2, Info, LayoutGrid, ListChecks, LogOut, Menu, MessageCircle, NotebookPen, RefreshCcw, ScanLine, ShieldCheck } from 'lucide-react';
 import { AppLogo } from '../components/app-logo';
 import { Modal } from './Reader';
 import type { StudioView } from './Studio';
@@ -44,24 +44,30 @@ function SampleArt() {
 }
 
 interface Props {
-  children?: React.ReactNode; standalone?: boolean; width: number; page: Page; select: (page: Page) => void;
+  children?: React.ReactNode; search?: () => void; standalone?: boolean; width: number; page: Page; select: (page: Page) => void;
   total: number; demo: boolean; username?: string; agents: boolean; logout?: () => void; reset: () => void;
 }
 
-export function Navigation({ children, width, page, select, total, demo, username, agents, logout, reset, standalone }: Props) {
+export function Navigation({ children, search, width, page, select, total, demo, username, agents, logout, reset, standalone }: Props) {
   const [menu, show] = useState(false);
   const [help, explain] = useState(false);
+  const [slim, collapse] = useState(false);
+  const [medical, expand] = useState(true);
+  const rail = slim && !demo;
+  const command = () => { show(false); search?.(); };
   const choose = (next: Page) => { select(next); show(false); };
   const item = ({ id, name, icon: Icon }: typeof core[number] | typeof tools[number] | typeof daily[number]) => <button
-    key={id} aria-current={page === id ? 'page' : undefined} onClick={() => choose(id)}>
+    key={id} title={rail ? name : undefined} aria-label={rail ? name : undefined} aria-current={page === id ? 'page' : undefined} onClick={() => choose(id)}>
     <Icon size={18} strokeWidth={1.85} /><span>{name}</span>
     {id === 'brief' && total > 0 && <b>{total}</b>}
   </button>;
-  const primary = demo ? core : daily;
+  const primary = demo ? core : [daily[0], ...(agents ? [tools[2]] : []), daily[1], daily[2]];
   const secondary = <>
     {!demo && <>
-      {agents && item(tools[2])}{item(tools[1])}
-      <h3>健康档案</h3>{core.map(item)}{item(tools[0])}
+      {item(tools[1])}
+      <button className="pa-nav-toggle" aria-expanded={medical} onClick={() => expand(!medical)}>
+        <span>健康档案</span><ChevronDown size={14} /></button>
+      {(medical || rail) && <>{core.map(item)}{item(tools[0])}</>}
       {agents && <><h3>工具</h3>{item(tools[3])}</>}
     </>}
     <div className="a-grow" />
@@ -71,23 +77,28 @@ export function Navigation({ children, width, page, select, total, demo, usernam
       <p>仅使用虚构记录，刷新后恢复初始内容。</p>
       <button onClick={() => { show(false); reset(); }}><RefreshCcw size={14} />重置示例</button>
     </div>}
-    <button onClick={() => { show(false); explain(true); }}><Info size={18} />使用说明</button>
-    <Link className="a-nav-link" to="/try"><LayoutGrid size={18} />{demo ? '个人助理示例' : '体验示例'}</Link>
+    <button aria-label="使用说明" title="使用说明" onClick={() => { show(false); explain(true); }}><Info size={18} /><span>使用说明</span></button>
+    <Link className="a-nav-link" title={demo ? '个人助理示例' : '体验示例'} to="/try"><LayoutGrid size={18} /><span>{demo ? '个人助理示例' : '体验示例'}</span></Link>
     {standalone ? <a className="a-login" href="https://github.com/18haventgirl/Aide/tree/feature/aide-personal-agent"
       target="_blank" rel="noreferrer noopener">代码与部署说明<ArrowRight size={16} /></a>
       : demo ? <Link to={username ? '/workspace' : '/login'} className="a-login">
       {username ? '返回个人空间' : '登录个人空间'}<ArrowRight size={16} /></Link>
-      : <div className="a-profile"><b>{username?.slice(0, 1).toUpperCase()}</b><span>{username}</span>
+      : <div className="a-profile"><b>{username?.slice(0, 1).toUpperCase()}</b><span>{username}<small>个人空间</small></span>
         <button className="a-icon" aria-label="退出登录" onClick={logout}><LogOut size={17} /></button>
       </div>}
   </>;
   return <>
-    <aside className="a-side" style={{ width }}>
-      <div className="a-brand"><AppLogo /></div>
-      <nav aria-label="主导航" className={demo ? 'a-nav' : 'a-nav pa-nav'}><h3>{demo ? '健康档案' : '个人助理'}</h3>{primary.map(item)}{secondary}</nav>
-      {children}
+    <aside className="a-side" data-rail={rail} style={{ width: rail ? 76 : width }}>
+      <div className="a-brand"><AppLogo compact={rail} />
+        {!demo && <button className="a-icon" aria-label={rail ? '展开侧栏' : '收起侧栏'} title={rail ? '展开侧栏' : '收起侧栏'}
+          onClick={() => collapse(!slim)}>{rail ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}</button>}
+      </div>
+      {!demo && <button className="pa-search-launch" title="快速查找" aria-label={rail ? '快速查找' : undefined} aria-keyshortcuts="Control+K Meta+K" onClick={command}><Search size={17} /><span>快速查找</span><kbd aria-hidden="true">{typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}</kbd></button>}
+      <nav aria-label="主导航" className={demo ? 'a-nav' : 'a-nav pa-nav'}><h3>{demo ? '健康档案' : '个人空间'}</h3>{primary.map(item)}{secondary}</nav>
+      {!rail && children}
     </aside>
     <div className="a-narrow-head"><AppLogo />
+      {!demo && <button className="pa-push" aria-label="快速查找" onClick={command}><Search size={19} /></button>}
       <button onClick={() => show(true)} aria-label="打开菜单"><Menu size={21} /></button>
     </div>
     <nav aria-label="窄屏主导航" className="a-narrow-nav safe-bottom">

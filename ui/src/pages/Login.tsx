@@ -8,7 +8,7 @@ import { AppLogo } from '../components/app-logo';
 import { Button } from '../components/ui/button';
 import { Eye, EyeOff, Lock, User, AlertCircle, Loader2, ArrowLeft, ShieldCheck } from 'lucide-react';
 
-import { Wave } from '../studio/Wave';
+import { Sky } from '../assistant/Sky';
 
 const Login: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false);
@@ -42,20 +42,21 @@ const Login: React.FC = () => {
   };
 
   return (
-    <div className="app-shell a-signin">
+    <div className="app-shell a-signin pa-signin">
       <div className="a-signin-frame">
         <aside>
-          <Wave />
-          <AppLogo />
-          <div>
-            <h1>记住你的偏好，<br />陪你把计划做完。</h1>
-            <p>从一个想法开始，看看今天先做什么。每条记忆由你选择，每个计划等你确认。</p>
+          <Sky className="pa-signin-art" />
+          <div className="pa-signin-brand"><AppLogo /></div>
+          <div className="pa-signin-copy">
+            <h1>从今天开始，<br />一起把想法变成行动。</h1>
+            <p>记住你的偏好，理清下一步，陪你完成每个计划。</p>
           </div>
         </aside>
         <main>
           <div className="w-full">
-            <Link className="a-link" to="/try"><ArrowLeft size={16} />返回示例空间</Link>
-            <h2 className="mb-6 mt-7 text-2xl font-semibold">登录个人空间</h2>
+            <div className="pa-signin-small"><AppLogo /></div>
+            <h2>登录个人空间</h2>
+            <p className="pa-signin-sub">欢迎回来，继续上次的计划。</p>
           {/* Error */}
           {error && (
             <div role="alert" className="mb-6 p-3.5 bg-destructive/10 border border-destructive/20 rounded-xl flex items-center gap-3 animate-fade-in">
@@ -140,7 +141,8 @@ const Login: React.FC = () => {
             </Button>
           </form>
 
-          <p className="a-privacy"><ShieldCheck size={16} />请使用部署者创建的账号。没有账号时，可以在示例空间体验。</p>
+          <p className="a-privacy"><ShieldCheck size={16} />请使用部署者创建的账号。</p>
+          <Link className="a-link" to="/try"><ArrowLeft size={16} />免登录体验示例</Link>
           </div>
         </main>
       </div>

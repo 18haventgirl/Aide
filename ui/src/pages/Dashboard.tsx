@@ -14,6 +14,7 @@ import { createWebSocketService, getWebSocketService, type WebSocketConnectionSt
 import { historyMessages } from '../lib/chat-payload';
 import { apiClient, messageAPI } from '../services/apiService';
 import { useLatestRequest } from '../hooks/useLatestRequest';
+const QuickFind = lazy(() => import('../assistant/QuickFind').then(m => ({ default: m.QuickFind })));
 const PersonalSpace = lazy(() => import('../assistant/PersonalSpace').then(m => ({ default: m.PersonalSpace })));
 const AgentPanel = lazy(() => import('../components/agent-panel').then(m => ({ default: m.AgentPanel })));
 const Chat = lazy(() => import('../components/Chat').then(m => ({ default: m.Chat })));
@@ -24,7 +25,7 @@ const MedicalRecordParser = lazy(() => import('../components/medical-record-pars
    Session Persistence Helpers
    ================================================================ */
 const SIDEBAR_WIDTH_KEY = 'aide.sidebarWidth';
-const DEFAULT_SIDEBAR_WIDTH = 222;
+const DEFAULT_SIDEBAR_WIDTH = 234;
 const MIN_SIDEBAR_WIDTH = 200;
 const MAX_SIDEBAR_WIDTH = 420;
 
@@ -36,7 +37,7 @@ const clampSidebarWidth = (width: number) => {
 const restoreSidebarWidth = () => {
   try {
     const saved = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY));
-    return clampSidebarWidth(saved || DEFAULT_SIDEBAR_WIDTH);
+    return clampSidebarWidth(saved > 0 ? saved : DEFAULT_SIDEBAR_WIDTH);
   } catch { return DEFAULT_SIDEBAR_WIDTH; }
 };
 
@@ -57,6 +58,19 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
 
   /* ---- UI state ---- */
   const [workspace, setWorkspace] = useState<Page>(demo ? 'overview' : 'today');
+  const [finder, setFinder] = useState(false);
+  useEffect(() => {
+    if (demo) return;
+    const handler = (event: KeyboardEvent) => {
+      if (!event.isComposing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' &&
+          !document.querySelector('dialog[open]')) {
+        event.preventDefault();
+        setFinder(true);
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [demo]);
   const [archiveOpened, setArchiveOpened] = useState(demo);
   const [request, edit] = useState<Request>();
   const [planKey, selectPlan] = useState<string>();
@@ -95,7 +109,7 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
   };
 
   useEffect(() => {
-    const fitSidebar = () => setSidebarWidth(width => clampSidebarWidth(width));
+    const fitSidebar = () => { if (!sidebarDrag.current) setSidebarWidth(restoreSidebarWidth()); };
     window.addEventListener('resize', fitSidebar);
     return () => window.removeEventListener('resize', fitSidebar);
   }, []);
@@ -380,8 +394,8 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
   }
   const active = workspace === 'overview' || workspace === 'compare' || workspace === 'brief' ? workspace : null;
   return <ErrorBoundary>
-    <div className="app-shell a-shell">
-      <Navigation width={sidebarWidth} demo={demo} username={user?.username} agents={!!capabilities?.agents}
+    <div className={demo ? 'app-shell a-shell' : 'app-shell a-shell pa-app'}>
+      <Navigation search={() => setFinder(true)} width={sidebarWidth} demo={demo} username={user?.username} agents={!!capabilities?.agents}
         page={workspace} select={selectWorkspace} logout={handleLogout} total={total} reset={() => setReset(value => value + 1)}>
         <div role="separator" aria-label="调整左侧导航宽度" aria-orientation="vertical" tabIndex={0}
           aria-valuemin={MIN_SIDEBAR_WIDTH} aria-valuemax={Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, window.innerWidth - 640))}
@@ -396,6 +410,8 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
         {archiveOpened && <Studio account={demo ? undefined : accountTools} userId={demo ? undefined : Number(user?.user_id)} view={active}
           navigate={selectWorkspace} count={setTotal} reset={reset} />}
         {!demo && user && <Suspense fallback={<p className="a-status" role="status">正在加载工具…</p>}>
+          {finder && <Suspense fallback={null}><QuickFind data={assistant.data} agents={!!capabilities?.agents}
+            navigate={selectWorkspace} close={() => setFinder(false)} edit={edit} view={key => { selectPlan(key); setWorkspace('plans'); }} /></Suspense>}
           <PersonalSpace page={workspace} navigate={selectWorkspace} user={user.username} context={assistant}
             edit={edit} request={request} target={capabilities?.agents ? capabilities.textChatTarget ?? capabilities.chatTarget : undefined}
             chat={capabilities?.agents ? value => { ask({ text: value, id: Date.now() }); selectWorkspace('chat'); } : undefined}

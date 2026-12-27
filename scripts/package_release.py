@@ -70,7 +70,7 @@ def files() -> dict[str, bytes]:
         if not path.is_file():
             continue
         name = path.relative_to(DIST).as_posix()
-        if name in {"index.html", "ai-assistant.svg"} or ASSETS.fullmatch(name) or PDFJS.fullmatch(name):
+        if name in {"index.html", "ai-assistant.svg", "aide-dawn.webp"} or ASSETS.fullmatch(name) or PDFJS.fullmatch(name):
             if path.is_symlink() or not path.resolve().is_relative_to(DIST.resolve()):
                 raise ValueError("Unexpected path in static assets")
             result["backend/static/" + name] = path.read_bytes()

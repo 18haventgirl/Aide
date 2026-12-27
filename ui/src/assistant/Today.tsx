@@ -1,22 +1,29 @@
 import { useState } from 'react';
-import { ArrowRight, BellOff, BookHeart, Brain, CalendarCheck2, CalendarClock, Check, CheckCircle2, ChevronRight, Circle, Clock3, Compass, FilePenLine, Goal, ListChecks, MessageCircle, Plus, Sparkles } from 'lucide-react';
-import { categories, dateTime, examples, interval, type Plan, type Step, type Todo, type Workspace } from './domain';
+import { ArrowRight, BellOff, BookHeart, Brain, CalendarClock, Check, ChevronRight, BookOpen, Map, Presentation, Clock3, Compass, FilePenLine, Goal, ListChecks, MessageCircle, Plus, Sparkles } from 'lucide-react';
+import { categories, examples, interval, type Plan, type Step, type Todo, type Workspace } from './domain';
 import { PlanRow, type Actions } from './Plans';
 import { Brief, SectionHeading } from './Brief';
+import { Agenda } from './Agenda';
 
-function Composer({ plan, chat, remember }: { plan: (value: string) => void; chat?: (value: string) => void; remember: (value: string) => void }) {
+const starters = [
+  { icon: Presentation, label: '项目分享', tone: 'blue' },
+  { icon: BookOpen, label: '学习复习', tone: 'violet' },
+  { icon: Map, label: '旅行安排', tone: 'green' },
+];
+
+function Composer({ plan, chat, remember }: { plan: (value: string) => void; chat?: (value: string) => void; remember: (value: string, clear: () => void) => void }) {
   const [text, setText] = useState('');
   const [hint, showHint] = useState(false);
   return <div className="pa-composer">
     <div className="pa-composer-top"><Sparkles size={22} />
-      <textarea aria-label="告诉 Aide 你的想法" placeholder="想做什么？比如，周五前准备一次项目分享…" rows={2}
+      <textarea aria-label="告诉 Aide 你的想法" placeholder="告诉 Aide 你想做的事…" rows={2}
         value={text} onChange={e => setText(e.target.value)}
         onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing && e.key === 'Enter') plan(text); }} />
     </div>
     <div className="pa-between">
       <button className="pa-plain pa-examples" aria-expanded={hint} onClick={() => showHint(!hint)}><Compass size={16} />试试这些</button>
       <div className="pa-row">
-        <button className="pa-plain" onClick={() => remember(text)}><Brain size={17} />记下来</button>
+        <button className="pa-plain" onClick={() => remember(text, () => setText(''))}><Brain size={17} />记下来</button>
         {chat && <button className="pa-plain" onClick={() => chat(text)}><MessageCircle size={17} />问 Aide</button>}
         <button className="a-btn a-primary" onClick={() => plan(text)}>拆成计划<ArrowRight size={16} /></button>
       </div>
@@ -30,10 +37,11 @@ export function Focus({ plan, step, reason, late, now, actions }: {
 }) {
   return <section className="pa-card pa-focus">
     <SectionHeading title="建议先做" icon={<Sparkles size={19} />} more="查看计划" click={() => actions.view(plan.key)} />
-    <div className="pa-row"><span className="pa-tag">{plan.title}</span><small>第 {step.position + 1} / {plan.steps.length} 步</small></div>
+    <div className="pa-between pa-step-head"><div className="pa-row"><span className="pa-tag">{plan.title}</span><small>第 {step.position + 1} / {plan.steps.length} 步</small></div>
+      <div className="pa-mini-progress" aria-hidden="true">{plan.steps.map(s => <i data-done={s.done} data-now={s.position === step.position} key={s.position} />)}</div></div>
     <h3>{step.title}</h3>
     <div className="pa-row pa-meta"><Clock3 size={15} />{interval(step, now)} · {step.minutes} 分钟</div>
-    <p>{step.detail}</p>
+    {step.detail && <p>{step.detail}</p>}
     <div className={late ? 'pa-warn' : 'pa-hint'}>{reason}</div>
     <div className="pa-between">
       <div className="pa-row">
@@ -43,29 +51,6 @@ export function Focus({ plan, step, reason, late, now, actions }: {
       </div>
       <button className="pa-plain" disabled={actions.busy} onClick={() => actions.quiet(plan, 'snooze')}><BellOff size={15} />今天不再提醒</button>
     </div>
-  </section>;
-}
-
-function DayList({ data, actions, finish }: { data: Workspace; actions: Actions; finish: (task: Todo) => void }) {
-  const rows = data.plans.filter(p => p.state !== 'draft').flatMap(plan =>
-    plan.steps.filter(s => !s.removed && s.start?.slice(0, 10) === data.now.slice(0, 10))
-      .map(step => ({ step, plan }))).sort((a, b) => (a.step.start ?? '').localeCompare(b.step.start ?? ''));
-  return <section className="pa-card pa-day">
-    <SectionHeading title="今天的安排" icon={<CalendarClock size={18} />} more="全部计划" click={() => actions.view()} />
-    {rows.length ? <ol>{rows.map(({ step, plan }) => <li key={plan.key + step.position} data-done={step.done}>
-      <button className="pa-day-row" onClick={() => actions.view(plan.key)}>
-        <time>{step.start?.slice(11, 16)}</time>
-        <span>{step.done ? <CheckCircle2 size={16} /> : <Circle size={13} />}</span>
-        <div><strong>{step.title}</strong><small>{step.minutes} 分钟 · {plan.title}</small></div>
-      </button>
-    </li>)}</ol> :
-      <div className="pa-idle"><CalendarCheck2 size={26} /><p>今天没有排定的步骤</p>
-        <button className="pa-plain" onClick={() => actions.edit({ kind: 'plan' })}><Plus size={15} />安排一个目标</button></div>}
-    {!!data.standalone.length && <div className="pa-loose"><h3>其他待办</h3>
-      {data.standalone.slice(0, 5).map(t => <button key={t.id} aria-label={'完成待办 ' + t.title} disabled={actions.busy} onClick={() => finish(t)}>
-        <Circle size={16} /><div>{t.title}<small>{t.end ? dateTime(t.end, data.now) : '未设期限'}</small></div>
-      </button>)}
-      <button className="pa-plain" onClick={actions.records}>前往我的记录<ChevronRight size={14} /></button></div>}
   </section>;
 }
 
@@ -90,7 +75,7 @@ export function Today({ user, data, chat, actions, memory, finish }: {
   return <div className="pa-stack pa-today">
     <Brief now={now} user={user} caption={caption}>
       <Composer plan={initial => actions.edit({ kind: 'plan', initial })} chat={chat}
-        remember={initial => actions.edit({ kind: 'memory', initial })} />
+        remember={(initial, onSaved) => actions.edit({ kind: 'memory', initial, onSaved })} />
     </Brief>
     <div className="pa-columns">
       <div className="pa-stack">
@@ -100,8 +85,11 @@ export function Today({ user, data, chat, actions, memory, finish }: {
               icon={<Goal size={19} />} />
             {draft ? <><p>{draft.title}</p><button className="a-btn" onClick={() => actions.edit({ kind: 'plan', current: draft })}>继续编辑<ArrowRight size={15} /></button></>
               : active.length ? <p>明天会根据你的进度重新建议。也可以在计划详情里提前恢复。</p>
-              : <><p>写下目标，选一个适合你的时间。Aide 会先给出可修改的步骤，等你确认再创建待办。</p>
-                {examples.map(e => <button key={e} className="pa-sample" onClick={() => actions.edit({ kind: 'plan', initial: e })}>{e}<ArrowRight size={16} /></button>)}</>}
+              : <><p>选个例子试试。你可以先编辑每一步，再确认时间。</p>
+                <div className="pa-starters">{starters.map(({ icon: Icon, label, tone }, i) => <button key={tone} className="pa-preset"
+                  data-tone={tone} onClick={() => actions.edit({ kind: 'plan', initial: examples[i] })}>
+                  <span><Icon size={20} /></span><div><strong>{label}</strong><small>{examples[i]}</small></div><ChevronRight size={16} />
+                </button>)}</div></>}
           </section>}
         {!!plans.length && <section className="pa-card pa-ongoing">
           <SectionHeading title="近期计划" icon={<ListChecks size={19} />} more="管理计划" click={() => actions.view()} />
@@ -109,7 +97,7 @@ export function Today({ user, data, chat, actions, memory, finish }: {
         </section>}
       </div>
       <div className="pa-stack">
-        <DayList data={data} actions={actions} finish={finish} />
+        <Agenda data={data} actions={actions} finish={finish} />
         <section className="pa-card pa-mini">
           <SectionHeading title="长期记忆" icon={<BookHeart size={18} />} more="管理" click={memory} />
           {latest.length ? latest.map(m => <button key={m.key} onClick={() => actions.edit({ kind: 'memory', current: m })}>
@@ -119,6 +107,6 @@ export function Today({ user, data, chat, actions, memory, finish }: {
         </section>
       </div>
     </div>
-    <p className="pa-foot">北京时间 · 根据应用内待办和计划更新 · 未读取外部日历</p>
+    <p className="pa-foot">日程使用北京时间 · 仅包含 Aide 内的安排</p>
   </div>;
 }

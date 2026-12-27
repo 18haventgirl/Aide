@@ -197,7 +197,8 @@ try {
   await click('习惯', dialog);
   await click('保存记忆', dialog);
   await hidden(dialog);
-  await visible(page.getByText('工作日晚上八点半有 30 分钟。', { exact: true }));
+  await visible(page.getByRole('button', { name: '习惯 工作日晚上八点半有 30 分钟。' }));
+  assert.equal(await page.getByLabel('告诉 Aide 你的想法').inputValue(), '');
   await page.getByLabel('告诉 Aide 你的想法').fill('先写提纲，然后准备演示，最后排练');
   await click('拆成计划');
   await click('填入时段', dialog);

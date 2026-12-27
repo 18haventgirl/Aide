@@ -44,8 +44,7 @@ try {
   assert.equal(await response.count(), 1);
   await page.setViewportSize({width:390,height:844});
   await page.reload();
-  await button('更多').click();
-  await button('智能对话',page.getByRole('dialog')).click();
+  await button('智能对话').click();
   await response.waitFor({state:'visible'});
   assert.equal((await response.innerText()).trim(),first);
   assert.equal(await response.count(), 1);

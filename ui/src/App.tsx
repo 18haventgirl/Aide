@@ -11,6 +11,8 @@ import { responseErrorMessage } from './lib/api-errors';
 import { AppLogo } from './components/app-logo';
 import './studio/studio.css';
 import './assistant/assistant.css';
+import './assistant/shell.css';
+import './assistant/conversation.css';
 
 const Tour = lazy(() => import('./assistant/Tour'));
 

@@ -129,6 +129,7 @@ if (static_dir / "index.html").is_file():
     mimetypes.add_type("text/javascript", ".js")
     mimetypes.add_type("application/wasm", ".wasm")
     mimetypes.add_type("text/css", ".css")
+    mimetypes.add_type("image/webp", ".webp")
 
     @app.get("/", include_in_schema=False)
     @app.get("/login", include_in_schema=False)

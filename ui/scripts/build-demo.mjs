@@ -13,6 +13,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const output = resolve(root, '../output/Aide-demo.html');
 const load = async name => (await readFile(join(root, name), 'utf8')).replace(/\r\n?/g, '\n');
 const logo = 'data:image/svg+xml;base64,' + Buffer.from(await load('public/ai-assistant.svg')).toString('base64');
+const dawn = 'data:image/webp;base64,' + (await readFile(join(root, 'public/aide-dawn.webp'))).toString('base64');
 const config = {
   absWorkingDir: root, bundle: true, write: false, minify: true, platform: 'browser',
   format: 'iife', target: 'es2022', charset: 'utf8', legalComments: 'inline', metafile: true,
@@ -24,6 +25,7 @@ const page = await build({
     'process.env.NODE_ENV': '"production"', 'import.meta.url': 'location.href', 'import.meta.env.DEV': 'false',
     __AIDE_INLINE_WORKER__: JSON.stringify(worker.outputFiles[0].text),
     __AIDE_INLINE_LOGO__: JSON.stringify(logo),
+    __AIDE_INLINE_DAWN__: JSON.stringify(dawn),
   },
 });
 for (const result of [worker, page]) {
@@ -34,7 +36,7 @@ for (const result of [worker, page]) {
       'Private code must not be included in the portfolio file: ' + path);
   }
 }
-const styles = (await Promise.all(['src/index.css', 'src/studio/studio.css', 'src/assistant/assistant.css'].map(load))).join('\n');
+const styles = (await Promise.all(['src/index.css', 'src/studio/studio.css', 'src/assistant/assistant.css', 'src/assistant/shell.css'].map(load))).join('\n');
 const expanded = await postcss([tailwindcss(join(root, 'tailwind.config.js')), autoprefixer])
   .process(styles, { from: join(root, 'src/index.css') });
 const { code: css } = await transform(expanded.css, { loader: 'css', charset: 'utf8', minify: true });

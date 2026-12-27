@@ -4,7 +4,7 @@ import { Modal } from '../studio/Reader';
 import { personalApi, useOperation } from './api';
 import { activeRefs, categories, dateTime, rankMemories, type Category, type Memory, type MemoryInput, type MemoryRef } from './domain';
 
-export type MemoryRequest = { kind: 'memory'; initial?: string; source?: 'chat' | 'manual'; current?: Memory; forget?: boolean };
+export type MemoryRequest = { kind: 'memory'; initial?: string; source?: 'chat' | 'manual'; current?: Memory; forget?: boolean; onSaved?: () => void };
 const labels = Object.keys(categories) as Category[];
 const refOf = (m: Memory) => ({ key: m.key, version: m.version });
 
@@ -68,6 +68,7 @@ export function MemoryEditor({ request, close, saved }: {
     } else {
       const input: MemoryInput = { body: body.trim(), category, pinned, enabled, source: current?.source ?? source ?? 'manual' };
       await personalApi.remember(input, current);
+      request.onSaved?.();
       saved(current ? '已更新这条记忆。' : '已存入长期记忆，可在下一次对话或起草时选用。');
     }
   });

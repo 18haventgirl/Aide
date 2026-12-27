@@ -7,7 +7,7 @@ import { personalApi, useOperation } from './api';
 import { activeRefs, checkDraft, checkSchedule, examples, interval, keyFor, quickDraft, routineChoices, stepInput, suggestedSchedule,
   type Draft, type Memory, type MemoryRef, type Plan, type PlanInput, type Preview, type Schedule, type StepInput } from './domain';
 
-export type PlanRequest = { kind: 'plan'; current?: Plan; initial?: string } | { kind: 'move'; current: Plan };
+export type PlanRequest = { kind: 'plan'; current?: Plan; initial?: string; start?: string } | { kind: 'move'; current: Plan };
 export type PlanProps = {
   request: PlanRequest; now: string; items: Memory[]; target?: ModelTarget;
   close: () => void; saved: (notice: string, key: string) => void;
@@ -119,9 +119,13 @@ export function Planner({ request, items, target, now, saved, close }: PlanProps
   const moving = request.kind === 'move';
   const [key] = useState(() => current?.key ?? keyFor());
   const [goal, setGoal] = useState(current?.goal ?? (request.kind === 'plan' && request.initial || ''));
+  const initialSchedule = (value: string) => {
+    const result = suggestedSchedule(now, value);
+    return request.kind === 'plan' && request.start ? { ...result, start: request.start } : result;
+  };
   const [schedule, setSchedule] = useState<Schedule>(() => current ?
     { ...current.schedule, start: current.schedule.start < now.slice(0, 10) ? now.slice(0, 10) : current.schedule.start }
-    : suggestedSchedule(now, goal));
+    : initialSchedule(goal));
   const [customized, setCustomized] = useState(!!current);
   const [draft, setDraft] = useState<Draft>(() => ({ title: current?.title ?? '', steps: current?.steps.map(stepInput) ?? [] }));
   const [source, setSource] = useState<PlanInput['source']>(current?.source ?? 'manual');
@@ -140,7 +144,7 @@ export function Planner({ request, items, target, now, saved, close }: PlanProps
   }
   function updateGoal(text: string) {
     setGoal(text); setError('');
-    if (!customized) setSchedule(suggestedSchedule(now, text));
+    if (!customized) setSchedule(initialSchedule(text));
   }
   function fill(next: Draft, by: PlanInput['source']) {
     setSource(by); setDraft(next); to('edit');

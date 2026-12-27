@@ -11,6 +11,7 @@
 !ui/src/**
 !ui/public/
 !ui/public/ai-assistant.svg
+!ui/public/aide-dawn.webp
 !backend/
 !backend/requirements-core.lock
 !backend/accounts.py
