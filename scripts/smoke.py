@@ -44,7 +44,8 @@ def wait_for_health(base: str, thread: threading.Thread) -> None:
 
 
 def run(browser: bool, artifacts: Path | None) -> None:
-    if not (UI / "dist/index.html").exists():
+    static = Path(os.getenv("AIDE_SMOKE_STATIC") or UI / "dist")
+    if not (static / "index.html").exists():
         raise SystemExit("Build the frontend in ui/ before running the smoke test.")
     with tempfile.TemporaryDirectory(prefix="aide-smoke-") as tmp:
         with socket.socket() as listener:
@@ -55,7 +56,7 @@ def run(browser: bool, artifacts: Path | None) -> None:
         env = {**os.environ, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1",
                "NODE_ENV": "test", "DB_TYPE": "sqlite", "DB_ECHO": "false",
                "SQLITE_PATH": str(Path(tmp) / "aide.sqlite"),
-               "AIDE_STATIC_DIR": str(UI / "dist"), "AIDE_PUBLIC_ORIGIN": base,
+               "AIDE_STATIC_DIR": str(static), "AIDE_PUBLIC_ORIGIN": base,
                "AIDE_ENABLE_AGENTS": "false", "AIDE_PARSER_MODE": "local",
                "AIDE_ENABLE_NOTE_EMBEDDINGS": "false", "AIDE_ENABLE_LOCAL_TEST_LOGIN": "false",
                "OPENAI_AGENTS_DISABLE_TRACING": "1", "PYTHON_DOTENV_DISABLED": "1"}

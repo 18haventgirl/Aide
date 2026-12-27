@@ -88,6 +88,33 @@ async def completion(request: Request):
             }]})
 
         latest = payload["messages"][-1]
+        instruction = payload["messages"][0].get("content", "")
+        if instruction.startswith(("你是个人计划助理", "你是写作助理")):
+            assert not tools and payload["model"] == "fixture-text"
+            assert "不可选用的偏好" not in str(payload)
+            if instruction.startswith("你是个人计划助理"):
+                assert "先给出分享提纲" in str(payload["messages"][:-1])
+                reply = json.dumps({"title": "项目分享准备", "steps": [
+                    {"title": "整理分享提纲", "detail": "围绕用户、难点和解决方案，先写出三个要点。", "minutes": 20},
+                    {"title": "选择一个演示案例", "detail": "选择真实场景，说明改进前后的差异。", "minutes": 25},
+                    {"title": "计时彩排", "detail": "完整演示一次并准备问题清单。", "minutes": 30},
+                ]}, ensure_ascii=False)
+            else:
+                assert "先给出分享提纲" not in str(payload), "No unselected memory in writing request"
+                reply = "分享提纲草稿\n一、用户与场景\n二、遇到的难点\n三、解决过程与下一步"
+            yield chunk({"content": reply[:5]})
+            yield chunk({"content": reply[5:]})
+            yield chunk({}, "stop")
+            yield "data: [DONE]\n\n"
+            return
+        if latest.get("content") == "参考偏好准备分享":
+            assert not tools and payload["model"] == "fixture-text"
+            assert "先给出分享提纲" in str(payload["messages"][:-1])
+            assert "不可选用的偏好" not in str(payload)
+            yield chunk({"content": "已看见选中的偏好，建议从三个要点开始。"})
+            yield chunk({}, "stop")
+            yield "data: [DONE]\n\n"
+            return
         if "medical-boundary-test" in str(latest) and latest["role"] == "user":
             assert "medical_search" in tools and not any(t.startswith("news_") for t in tools)
             yield tool_call("medical_search", {"query": "sensitive-fixture-query", "audience": "unsupported"})
@@ -210,9 +237,9 @@ async def exercise(base, auth_service):
     print("PASS  Agent stream, persisted history, cancellation and session revocation.")
 
 
-async def browser_roundtrip(base, auth_service, marker):
+async def browser_roundtrip(base, auth_service, marker, personal=False):
     """Use a fresh synthetic owner. Only forward OS and browser paths to Node."""
-    username, password = "roundtrip-user", secrets.token_urlsafe()
+    username, password = ("Yun" if personal else "roundtrip-user"), secrets.token_urlsafe()
     auth_service.create_account(username, password)
     allowed = {
         "PATH", "HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "SYSTEMROOT", "WINDIR",
@@ -223,7 +250,10 @@ async def browser_roundtrip(base, auth_service, marker):
     env.update(AIDE_SMOKE_USERNAME=username, AIDE_SMOKE_PASSWORD=password,
                AIDE_SMOKE_MARKER=marker, AIDE_SMOKE_BASE_URL=base,
                AIDE_SMOKE_TEXT_MODE="yes" if os.getenv("AIDE_TEXT_CHAT_MODEL") else "no")
-    await asyncio.to_thread(subprocess.run, ["node", "e2e/chat-roundtrip.mjs"], cwd=ROOT / "ui",
+    if personal and os.getenv("AIDE_AGENT_ARTIFACTS"):
+        env["AIDE_AGENT_ARTIFACTS"] = str(Path(os.environ["AIDE_AGENT_ARTIFACTS"]).resolve())
+    script = "e2e/personal-agent.mjs" if personal else "e2e/chat-roundtrip.mjs"
+    await asyncio.to_thread(subprocess.run, ["node", script], cwd=ROOT / "ui",
                             env=env, check=True, timeout=185)
 
 
@@ -246,7 +276,7 @@ async def run(tmp: Path, external: bool, browser: bool):
                           AIDE_ENABLE_AGENTS="true", AIDE_MODEL_ADAPTER="openai", AIDE_EXTERNAL_MCP=str(external).lower(), AIDE_PUBLIC_ORIGIN="",
                           AIDE_PARSER_MODE="provider", MEDICAL_PARSER_MODEL="fixture-parser",
                           MEDICAL_PARSER_BASE_URL=mock + "/v1", MEDICAL_PARSER_API_KEY="fixture-test-only",
-                          AIDE_STATIC_DIR=str(ROOT / "ui/dist"), MEDICAL_WARMUP="false", MEDICAL_USE_RERANKER="false",
+                          AIDE_STATIC_DIR=os.getenv("AIDE_SMOKE_STATIC") or str(ROOT / "ui/dist"), MEDICAL_WARMUP="false", MEDICAL_USE_RERANKER="false",
                           CHROMA_PERSIST_DIR=str(tmp / "vectors"), CHROMA_CLIENT_MODE="local",
                           NOTES_LOCAL_SEARCH="false", AIDE_ENABLE_NOTE_EMBEDDINGS="false",
                           AIDE_TEXT_CHAT_MODEL="fixture-text",
@@ -266,6 +296,7 @@ async def run(tmp: Path, external: bool, browser: bool):
                     assert "trigger-upstream-error" not in str(requests[-1]), "Do not replay a failed instruction"
                     assert any(row.get("content") == "编辑后重试" for row in requests[-1])
                     await browser_roundtrip(base, auth_service, "虚构测试回复完成")
+                    await browser_roundtrip(base, auth_service, "", personal=True)
 
         if not external:
             return await check()

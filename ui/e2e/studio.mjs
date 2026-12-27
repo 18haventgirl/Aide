@@ -40,7 +40,7 @@ async function accessibility(screen) {
 async function fits(width, height) {
   await page.setViewportSize({width, height});
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  const overflow = await page.evaluate(() => [...document.querySelectorAll('html,body,main,.a-scroll,.a-studio,.a-dialog-body,.a-overview,.a-chart,.a-ask,.a-brief')]
+  const overflow = await page.evaluate(() => [...document.querySelectorAll('html,body,main,.pa-scroll,.pa-hero,.pa-composer,.a-scroll,.a-studio,.a-dialog-body,.a-overview,.a-chart,.a-ask,.a-brief')]
     .filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1).map(el => [el.tagName, el.className, el.scrollWidth, el.clientWidth]));
   assert.deepEqual(overflow, [], 'Horizontal overflow at ' + width + 'px ' + JSON.stringify(overflow));
 }
@@ -63,6 +63,22 @@ page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text().s
 try {
   log('Public workspace runs entirely from static assets');
   await page.goto(base + '/', {waitUntil:'networkidle'});
+  await visible(page.getByText('虚构示例', { exact: true }));
+  await screenshot('tour');
+  await accessibility('tour');
+  await fits(360, 780);
+  await screenshot('tour-mobile');
+  const pref = page.getByRole('checkbox', { name: '这次参考这条记忆' });
+  await pref.uncheck();
+  await visible(page.getByText(/使用默认时段/));
+  await pref.check();
+  await click('确认示例计划');
+  await click('查看示例草稿');
+  await click('保存示例笔记并完成', dialog);
+  await visible(page.getByText(/已完成 1 \/ 4 步/));
+  await click('重新体验');
+  await fits(1440, 935);
+  await page.getByRole('link', { name: '体验健康档案' }).click();
   await visible(page.getByText('找到 3 条相关记录'));
   await screenshot('overview');
   await accessibility('overview');
@@ -172,6 +188,20 @@ try {
   await page.getByLabel('用户名').fill(username);
   await page.locator('#login-password').fill(password);
   await click('登录');
+  await visible(page.getByLabel('告诉 Aide 你的想法'));
+  await screenshot('today-empty');
+  await accessibility('today-empty');
+  assert(!requests.includes('/api/evidence'), 'Do not load the health archive into today');
+  await page.getByLabel('告诉 Aide 你的想法').fill('先写提纲，然后准备演示，最后排练');
+  await click('拆成计划');
+  assert.equal(await button('AI 拆解', dialog).count(), 0);
+  await click('快速拆分', dialog);
+  await click('预览时间表', dialog);
+  await visible(button('确认创建 3 条待办', dialog));
+  await click('仅存草稿', dialog);
+  await visible(button('继续编辑'));
+  assert.equal((await api('/api/assistant')).plans[0].state, 'draft');
+  await click('健康概览');
   await visible(page.getByRole('heading', {name:'开始整理第一条记录'}));
   const user = (await api('/api/auth/me')).user_info;
   const cookies = await context.cookies();
@@ -180,6 +210,8 @@ try {
   assert.equal(await button('智能对话').count(), 0);
   assert.deepEqual((await api('/api/evidence')).data.records, []);
   await page.reload();
+  await visible(page.getByText('继续上次的草稿'));
+  await click('健康概览');
   await visible(page.getByRole('heading', {name:'开始整理第一条记录'}));
   await click('记录测量');
   await dialog.getByLabel('标题').fill('虚构晨间测量');
@@ -290,6 +322,7 @@ try {
   const otherTab = await context.newPage();
   const snapshotRequest = otherTab.waitForRequest(request => new URL(request.url()).pathname === '/api/evidence');
   await otherTab.goto(base + '/workspace');
+  await click('健康概览', otherTab);
   await visible(otherTab.getByText(/2 条记录/));
   assert.equal((await snapshotRequest).headers()['x-aide-expected-user'], String(user.user_id));
   await click('退出登录');
