@@ -5,10 +5,10 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 // Keep PDF rendering assets on this origin in development and production.
-for (const directory of ['cmaps', 'standard_fonts', 'wasm']) {
+for (const directory of ['cmaps', 'standard_fonts', 'wasm', 'iccs']) {
   const destination = fileURLToPath(new URL(`./public/pdfjs/${directory}`, import.meta.url))
   mkdirSync(destination, { recursive: true })
-  // These three directories contain flat PDF.js resources. Copy regular
+  // These directories contain flat PDF.js resources. Copy regular
   // files explicitly, avoiding native recursive cp on Unicode Windows paths.
   const source = fileURLToPath(new URL('./node_modules/pdfjs-dist/' + directory, import.meta.url))
   for (const entry of readdirSync(source, { withFileTypes: true })) {

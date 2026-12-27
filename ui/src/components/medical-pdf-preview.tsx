@@ -21,7 +21,7 @@ export function MedicalPdfPreview({ url, filename }: { url: string; filename: st
       const assets = `${import.meta.env.BASE_URL}pdfjs/`;
       task = pdfjs.getDocument({ url, cMapUrl: `${assets}cmaps/`, cMapPacked: true,
         standardFontDataUrl: `${assets}standard_fonts/`, wasmUrl: `${assets}wasm/`,
-        isEvalSupported: false });
+        iccUrl: `${assets}iccs/`, enableXfa: false, maxImageSize: 32_000_000 });
       const loaded = await task.promise;
       if (!disposed) setDocument(loaded);
     }).catch(() => { if (!disposed) { setError('预览未能加载，可下载原文件查看，或切换到文字核对。'); setRendering(false); } });
