@@ -1,5 +1,7 @@
 # Aide 升级进度与交接记录
 
+> 本文记录早期版本。Aide 2.0 的功能、启动方式与验证结果见[项目首页](../README.md)、[部署手册](../docs/deployment.md)和[评测记录](../docs/quality.md)。
+
 更新于2026-11-04。主方案见 `portfolio-upgrade-plan.md`，原因分析见 `rag-evaluation-engineering-review.md`，当前清单见 `rag-engineering-execution-plan.md`。
 
 ## 当前状态

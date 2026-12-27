@@ -1,5 +1,7 @@
 # 病历解析：接入设计与第一版实现
 
+> 本文记录早期版本。Aide 2.0 的功能、启动方式与验证结果见[项目首页](../README.md)、[部署手册](../docs/deployment.md)和[评测记录](../docs/quality.md)。
+
 ## 范围与基线
 
 - 分支：`codex/medical-record-parser`，基点 `5b2b1b7`。

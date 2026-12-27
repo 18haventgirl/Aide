@@ -1,5 +1,7 @@
 # Technical Architecture Guide: AI-Powered Personal Daily Assistant
 
+> Historical implementation notes. For Aide 2.0 use the [current README](README.md) and [deployment guide](docs/deployment.md).
+
 ## System Overview
 
 The Personal Daily Assistant is a multi-agent AI system that combines several modern technologies to create an intelligent conversational interface. The system integrates the OpenAI Agents SDK for agent orchestration, Model Context Protocol (MCP) for external API access, and Retrieval-Augmented Generation (RAG) for knowledge enhancement.

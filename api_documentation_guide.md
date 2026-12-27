@@ -1,5 +1,7 @@
 # API Documentation Guide: Free APIs for Personal Daily Assistant
 
+> Historical implementation notes. For Aide 2.0 use the [current README](README.md) and [deployment guide](docs/deployment.md).
+
 ## Overview
 
 This guide provides comprehensive documentation for all the free APIs used in the Personal Daily Assistant project. All APIs listed here are completely free to use, require no API keys for basic functionality, and are suitable for development and demonstration purposes.

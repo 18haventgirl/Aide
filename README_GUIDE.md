@@ -1,5 +1,7 @@
 # AI-Powered Personal Daily Assistant - Technical Interview Project
 
+> Historical implementation notes. For Aide 2.0 use the [current README](README.md) and [deployment guide](docs/deployment.md).
+
 ## Welcome!
 
 This technical interview project challenges you to build an intelligent personal assistant that helps users manage their daily activities through natural conversation. You'll demonstrate your expertise in multi-agent AI systems, modern web development, and API integration.
