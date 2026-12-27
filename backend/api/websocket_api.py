@@ -26,6 +26,7 @@ from service.services.health_time import china_local_datetime
 from agent.personal_assistant_manager import PersonalAssistantContext
 from agent.agent_session import AgentSessionManager
 from agents import Runner
+from openai import APITimeoutError
 from agents.items import ItemHelpers, MessageOutputItem, HandoffOutputItem, ToolCallItem, ToolCallOutputItem
 
 # 导入WebSocket核心模块
@@ -52,6 +53,21 @@ logger = logging.getLogger(__name__)
 
 def _friendly_ai_error(error: Exception) -> str:
     """Convert provider errors into messages that are useful to local testers."""
+    # Provider response bodies may contain the request or a partially masked key.
+    # Return stable local guidance instead of relaying their text.
+    status = getattr(error, "status_code", None)
+    if status in {408, 504} or isinstance(error, (TimeoutError, APITimeoutError)):
+        return "模型服务响应超时，请稍后再试。"
+    if status in {401, 403}:
+        return "模型服务拒绝了访问，请检查服务端 API 密钥和模型权限。"
+    if status == 402:
+        return "当前模型账户可用额度不足，请检查余额。"
+    if status == 429:
+        return "模型请求过于频繁，请稍后再试。"
+    if status in {400, 404, 422}:
+        return "模型服务无法处理请求，请检查模型名称、工具配置或尝试新建会话。"
+    if isinstance(status, int) and status >= 500:
+        return "模型服务暂时繁忙，请稍后再试。"
     detail = str(error)
     lowered = detail.lower()
     if "credit insufficient" in lowered or "insufficient balance" in lowered or "balance=0" in lowered:
@@ -101,6 +117,7 @@ class ChatResponse(BaseModel):
     is_finished: bool = False
     is_error: bool = False
     error_message: str = ""
+    write_receipts: List[str] = []
     citations: List[Dict[str, Any]] = []
     knowledge_status: Optional[str] = None
     medical_preview: bool = False
@@ -242,6 +259,23 @@ def _stream_update(event, response: ChatResponse) -> dict | None:
     return {"type": "activity", "events": [event.model_dump() for event in response.events]}
 
 
+def _conversation_input(items: list[dict]) -> list[dict]:
+    """Send completed exchanges and the current input, keeping the UI audit trail intact.
+
+    An interrupted or failed request leaves its original user row in SQLite.
+    Replaying it on the next turn could repeat a cancelled tool action. Rebuild
+    from pairs so the same rule applies after a restart or window truncation.
+    """
+    if not items or items[-1].get("role") != "user":
+        raise ValueError("Expected a new user message")
+    history = []
+    for previous, reply in zip(items, items[1:]):
+        if previous.get("role") == "user" and reply.get("role") == "assistant":
+            history.extend((previous, reply))
+    history.append(items[-1])
+    return history
+
+
 async def handle_stream_chat(
     user_id: str, message: str, connection_id: str, authenticated_user: Optional[Dict[str, Any]] = None,
     conversation_id: Optional[str] = None, mode: Optional[str] = None,
@@ -252,6 +286,7 @@ async def handle_stream_chat(
     context = initialize_context(int(user_id)).model_copy(deep=True)
     agent = _get_agent_by_name("Medical Health Agent" if mode == "medical" else "Triage Agent")
     cid = conversation_id or uuid4().hex
+    context.write_receipts.clear()
     context.conversation_id = cid
     session = await manager.get_session(cid)
     if session is None:
@@ -265,8 +300,9 @@ async def handle_stream_chat(
 
     # save_message maintains the window. Never overwrite it with just the most
     # recent pair or append the answer twice via save_state.
-    history = list(session.get_state()["input_items"])
-    if len(history) == 1:
+    stored = session.get_state()["input_items"]
+    history = _conversation_input(stored)
+    if len(stored) == 1:
         await session.update_conversation_title(" ".join(message.split())[:24])
     response = ChatResponse(
         conversation_id=cid, current_agent=agent.name, messages=[], events=[],
@@ -297,11 +333,14 @@ async def handle_stream_chat(
     if not response.messages:
         raise RuntimeError("Empty assistant response")
     response.raw_response = "\n".join(item.content for item in response.messages)
-    metadata = None
+    # Only trust calls that completed on the server, not a model's claim
+    # that something was saved. No note body or tool arguments in receipts.
+    response.write_receipts = list(context.write_receipts)
+    metadata = {"write_receipts": response.write_receipts}
     if response.knowledge_status:
-        metadata = response.model_dump(include={
+        metadata.update(response.model_dump(include={
             "citations", "knowledge_status", "medical_urgency", "medical_scope",
-        })
+        }))
     session.set_current_agent(response.current_agent)
     if not await session.save_message(response.raw_response, "assistant", extra_data=metadata):
         raise RuntimeError("Cannot persist assistant response")

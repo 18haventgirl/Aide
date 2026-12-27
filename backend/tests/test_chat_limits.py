@@ -9,14 +9,64 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from api.websocket_api import CustomMessageHandler, websocket_router
+from api.websocket_api import CustomMessageHandler, _conversation_input, _friendly_ai_error, websocket_router
 from core.auth_core import get_current_user
 from core.web_socket_core import WebSocketMessage, MessageType
-from agent.personal_tools import personal_function_tools
+from agent.personal_tools import _run, personal_function_tools
 
 
 def connection(cid):
     return SimpleNamespace(user_info=SimpleNamespace(user_id=cid[0]))
+
+
+class ConversationInputTests(unittest.TestCase):
+    def test_interrupted_requests_stay_in_history_but_are_not_replayed(self):
+        messages = [{"role": role, "content": text} for role, text in [
+            ("user", "A"), ("assistant", "B"), ("user", "cancelled write"),
+            ("user", "failed request"), ("user", "C"), ("assistant", "D"), ("user", "E"),
+        ]]
+        self.assertEqual([m["content"] for m in _conversation_input(messages)], list("ABCDE"))
+        self.assertEqual(len(messages), 7, "Reading model input must not change stored history")
+        self.assertEqual(_conversation_input(messages[:2] + messages[-1:]), messages[:2] + messages[-1:])
+
+    def test_truncated_history_never_starts_with_an_orphan_reply(self):
+        first = {"role": "assistant", "content": "older"}
+        current = {"role": "user", "content": "new"}
+        self.assertEqual(_conversation_input([first, current]), [current])
+        self.assertEqual(_conversation_input([current]), [current])
+        for invalid in ([], [first]):
+            with self.assertRaises(ValueError):
+                _conversation_input(invalid)
+
+    def test_gateway_errors_are_actionable_without_echoing_sensitive_details(self):
+        for code, fragment in [(401, "密钥"), (403, "权限"), (402, "额度"), (429, "频繁"),
+                               (400, "模型名称"), (422, "模型名称"), (503, "繁忙"), (504, "超时")]:
+            error = RuntimeError("secret-token / users private question")
+            error.status_code = code
+            text = _friendly_ai_error(error)
+            self.assertIn(fragment, text)
+            self.assertNotIn("secret-token", text)
+            self.assertNotIn("private question", text)
+
+
+class AccountWriteReceiptTests(unittest.IsolatedAsyncioTestCase):
+    async def test_receipts_require_a_successful_owner_scoped_write(self):
+        owner = SimpleNamespace(user_id=7, write_receipts=[])
+        wrapper = SimpleNamespace(context=owner)
+        await _run(wrapper, lambda uid: {"note_saved": "just text"})
+        for result in (None, False):
+            await _run(wrapper, lambda uid: result, receipt="note_saved")
+        await _run(wrapper, Mock(side_effect=ValueError), receipt="todo_saved")
+        await _run(wrapper, Mock(side_effect=RuntimeError), receipt="todo_completed")
+        self.assertEqual(owner.write_receipts, [])
+        await _run(wrapper, lambda uid: {"private": uid}, receipt="note_saved")
+        await _run(wrapper, lambda uid: True, receipt="todo_completed")
+        self.assertEqual(owner.write_receipts, ["note_saved", "todo_completed"])
+        owner.user_id = None
+        untrusted = Mock()
+        await _run(wrapper, untrusted, receipt="todo_saved")
+        untrusted.assert_not_called()
+        self.assertEqual(owner.write_receipts, ["note_saved", "todo_completed"])
 
 
 class ChatLimits(unittest.IsolatedAsyncioTestCase):

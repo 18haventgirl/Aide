@@ -202,11 +202,12 @@ class ChatMessageService:
                     ChatMessage.conversation_id == conversation_id
                 )
                 
-                # 排序
+                # SQLite timestamps may have only second precision. Keep the
+                # same stable order for display, pagination and agent history.
                 if order_desc:
-                    query = query.order_by(desc(ChatMessage.created_at))
+                    query = query.order_by(desc(ChatMessage.created_at), desc(ChatMessage.id))
                 else:
-                    query = query.order_by(ChatMessage.created_at)
+                    query = query.order_by(ChatMessage.created_at, ChatMessage.id)
                 
                 messages = query.limit(limit).offset(offset).all()
                 
@@ -236,11 +237,12 @@ class ChatMessageService:
                     ChatMessage.conversation_id_str == conversation_id_str
                 )
                 
-                # 排序
+                # SQLite timestamps may have only second precision. Keep the
+                # same stable order for display, pagination and agent history.
                 if order_desc:
-                    query = query.order_by(desc(ChatMessage.created_at))
+                    query = query.order_by(desc(ChatMessage.created_at), desc(ChatMessage.id))
                 else:
-                    query = query.order_by(ChatMessage.created_at)
+                    query = query.order_by(ChatMessage.created_at, ChatMessage.id)
                 
                 messages = query.limit(limit).offset(offset).all()
                 

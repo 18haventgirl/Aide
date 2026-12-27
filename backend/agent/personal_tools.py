@@ -12,13 +12,17 @@ from service.services.preference_service import PreferenceService
 from service.services.todo_service import TodoService
 
 
-async def _run(ctx, operation):
+async def _run(ctx, operation, *, receipt: str | None = None):
     owner = getattr(ctx.context, "user_id", None)
     if not isinstance(owner, int) or owner < 1:
         return '{"success":false,"error":"no_owner"}'
     try:
         result = await asyncio.to_thread(operation, owner)
-        return json.dumps({"success": result is not None and result is not False, "data": result},
+        success = result is not None and result is not False
+        receipts = getattr(ctx.context, "write_receipts", None)
+        if success and receipt and isinstance(receipts, list):
+            receipts.append(receipt)
+        return json.dumps({"success": success, "data": result},
                           ensure_ascii=False, default=str)
     except (TypeError, ValueError):
         return '{"success":false,"error":"invalid_input"}'
@@ -80,13 +84,14 @@ async def personal_save(ctx: RunContextWrapper[Any], kind: Literal["note", "todo
             row = (service.create_todo(owner, title, body, priority or "medium", due) if item_id is None
                    else service.update_todo(item_id, title, body, priority, due, owner_id=owner))
         return _summary(row)
-    return await _run(ctx, save)
+    return await _run(ctx, save, receipt="note_saved" if kind == "note" else "todo_saved")
 
 
 @function_tool
 async def personal_finish(ctx: RunContextWrapper[Any], item_id: int) -> str:
     """Mark one owned todo as complete when explicitly requested."""
-    return await _run(ctx, lambda owner: _service("todo").complete_todo(item_id, owner_id=owner))
+    return await _run(ctx, lambda owner: _service("todo").complete_todo(item_id, owner_id=owner),
+                      receipt="todo_completed")
 
 
 @function_tool

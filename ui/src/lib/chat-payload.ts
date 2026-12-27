@@ -38,9 +38,21 @@ function eventDate(value: unknown): Date {
 const strings = (value: unknown): string[] => Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
 const text = (value: unknown): string => typeof value === 'string' ? value : '';
 const rows = (value: unknown): Record<string, unknown>[] => Array.isArray(value) ? value.filter(isRecord) : [];
-const eventTypes: AgentEvent['type'][] = ['tool_call', 'handoff', 'context_update', 'error', 'message'];
+const eventTypes: AgentEvent['type'][] = ['tool_call', 'tool_output', 'handoff', 'context_update', 'error', 'message'];
+
+const receiptLabels = {
+  note_saved: '笔记已保存',
+  todo_saved: '待办已保存',
+  todo_completed: '待办已完成',
+};
+
+export function writeReceiptLabels(value: unknown): string[] {
+  return strings(value).flatMap(key => Object.hasOwn(receiptLabels, key)
+    ? [receiptLabels[key as keyof typeof receiptLabels]] : []);
+}
 
 export interface ChatResponse {
+  write_receipts?: string[];
   conversation_id?: string;
   current_agent?: string;
   messages?: { content: string; agent: string }[];
@@ -68,6 +80,7 @@ export function parseChatResponse(raw: unknown): ChatResponse {
   for (const key of ['is_finished', 'is_error'] as const) {
     if (typeof raw[key] === 'boolean') result[key] = raw[key];
   }
+  if (Array.isArray(raw.write_receipts)) result.write_receipts = strings(raw.write_receipts);
   if (Array.isArray(raw.messages)) result.messages = rows(raw.messages)
     .filter(item => typeof item.content === 'string')
     .map(item => ({ content: text(item.content), agent: text(item.agent) }));
@@ -96,10 +109,19 @@ export function parseChatResponse(raw: unknown): ChatResponse {
 }
 
 export function historyMessages(rows: StoredMessage[]): Message[] {
-  return rows.map((row): Message => ({
+  const ordered = rows.map((row): Message => ({
     id: String(row.id), content: row.content,
     type: row.sender_type === 'human' ? 'user' : 'ai',
     agent: row.sender_type === 'human' ? 'user' : row.sender_id || 'ai',
     timestamp: eventDate(row.created_at), metadata: parseMessageMetadata(row.extra_data),
-  })).sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+  })).sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime() || Number(a.id) - Number(b.id));
+  // A cancelled or failed turn has no saved assistant row. Recover the draft
+  // affordance after a reload without calling the model or assuming why it ended.
+  return ordered.flatMap((message, index): Message[] => {
+    if (message.type !== 'user' || ordered[index + 1]?.type === 'ai') return [message];
+    return [message, {
+      id: 'unanswered-' + message.id, type: 'system', agent: 'Aide', timestamp: message.timestamp,
+      content: '这条提问暂时没有已保存的回复。',
+    }];
+  });
 }

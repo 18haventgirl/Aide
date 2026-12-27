@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 from agents.model_settings import ModelSettings
 from agents import OpenAIChatCompletionsModel
 from openai import AsyncOpenAI
+from httpx import AsyncClient
 from agents.mcp import MCPServer, MCPServerStreamableHttp
 from agents.mcp import ToolFilterContext
 from service.models.todo import Todo
@@ -66,6 +67,8 @@ class PersonalAssistantContext(BaseModel):
     conversation_id: Optional[str] = Field(default=None, exclude=True)  # 当前会话ID，用于记录来源
     health_message_id: Optional[str] = Field(default=None, exclude=True)
     health_reference_at: Optional[datetime] = Field(default=None, exclude=True)
+    # Set only by this turn's authenticated tools, never from generated text.
+    write_receipts: List[str] = Field(default_factory=list, exclude=True)
     
     def model_dump(self, **kwargs) -> Dict[str, Any]:
         """重写序列化方法，确保Todo对象可以被正确序列化"""
@@ -151,23 +154,20 @@ class PersonalAssistantManager:
                 model_name = f"openai/{model_name}"
             return LitellmModel(model=model_name, base_url=base_url, api_key=os.getenv("OPENAI_API_KEY"))
 
+        # Keep private conversations on the configured endpoint. A redirect or
+        # automatic retry could forward a transcript or repeat a charged turn.
         self._model_client = AsyncOpenAI(
-            base_url=base_url, api_key=os.getenv("OPENAI_API_KEY"), max_retries=1, timeout=90,
+            base_url=base_url, api_key=os.getenv("OPENAI_API_KEY"),
+            max_retries=0, timeout=90, http_client=AsyncClient(follow_redirects=False, timeout=90),
         )
         return OpenAIChatCompletionsModel(
             model=target.model, openai_client=self._model_client,
         )
 
     def _create_model_settings(self) -> ModelSettings:
-        """创建模型设置"""
-        return ModelSettings(
-            temperature=0.6,  # 控制创造性
-            top_p=0.9,  # 词汇多样性
-            tool_choice="auto",  # 自动选择工具
-            parallel_tool_calls=True,  # 并行调用工具
-            truncation="auto",  # 截断策略
-        )
-    
+        """Keep the common tool subset portable across Chat Completions gateways."""
+        return ModelSettings(temperature=0.6, top_p=0.9, tool_choice="auto", truncation="auto")
+
     def _create_mcp_server(self) -> MCPServer:
         if not enabled("AIDE_EXTERNAL_MCP"):
             from .inprocess_mcp import InProcessMCP
@@ -506,6 +506,11 @@ class PersonalAssistantManager:
             "Always hand off requests about 身体状况记录, 健康日记, medication history, or weekly health summaries to Medical Health Agent. "
             "Health records are a separate resource from notes/todos/preferences; only health_get_records can establish whether health records exist.\n"
             "Analyze the request, select the required domains, and use the routing rule below.\n\n"
+            "For general conversation, greetings, writing and questions outside those domains, answer the user directly "
+            "in their language. Do not call tools, claim a tool succeeded or expose internal routing instructions. "
+            "Do not save a note or task just because a user supplied context for this conversation. "
+            "For an explicit request to create or edit a note or todo, use transfer_to_personal_assistant_agent. "
+            "Do not describe a completed action unless the tool confirmed it. "
             "For one clear domain, hand off to its specialist so it can answer the user directly. "
             "For a request combining weather, news, or recipes, remain the final-answer owner: identify each requested domain, "
             "call each relevant consult_*_agent tool once with the user's place, explicit date, and topic, and wait for every result before answering. "

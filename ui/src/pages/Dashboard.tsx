@@ -139,6 +139,7 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
   const [isRestoring, setIsRestoring] = useState(false);
   const [streamingResponse, setStreamingResponse] = useState("");
   const conversationIdRef = useRef<string | null>(null);
+  const turnPending = useRef(false);
 
   useEffect(() => {
     conversationIdRef.current = conversationId;
@@ -184,8 +185,24 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
 
     if (conversationIdRef.current) ws.setConversationId(conversationIdRef.current);
 
-    const onStatus = (s: WebSocketConnectionStatus) => { setWsStatus(s); if (s === 'connected') setWsError(''); };
-    const onError = (c: WebSocketEvents['error']) => { setWsStatus('error'); setWsError(c?.error || '连接失败'); setIsLoading(false); setStreamingResponse(''); };
+    const interrupt = (reason: string) => {
+      if (!turnPending.current) return;
+      turnPending.current = false;
+      setIsLoading(false);
+      setStreamingResponse('');
+      setMessages(prev => [...prev, { id: 'err-' + Date.now(), type: 'system',
+        content: reason, agent: 'Aide', timestamp: new Date() }]);
+    };
+    const onStatus = (s: WebSocketConnectionStatus) => {
+      setWsStatus(s);
+      if (s === 'connected') setWsError('');
+      if (s === 'disconnected' || s === 'error') interrupt('对话连接中断。请先检查会话记录，再决定是否重新发送。');
+    };
+    const onError = (c: WebSocketEvents['error']) => {
+      const reason = c?.error || '连接失败';
+      setWsError(reason);
+      interrupt(reason);
+    };
     const onSwitched = (c: WebSocketEvents['conversation_switched']) => {
       const nid = c.conversation_id;
       if (nid) { setConversationId(nid); saveConversationId(nid); }
@@ -201,13 +218,7 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
         else processResponse(content);
         return;
       }
-      if (content.is_error) {
-        setMessages(prev => [...prev, {
-          id: `err-${Date.now()}`, content: `系统异常: ${content.error_message}`,
-          type: 'ai', agent: content.current_agent || 'System', timestamp: new Date(),
-        }]);
-        setStreamingResponse(''); setIsLoading(false); return;
-      }
+      if (content.is_error) return interrupt(content.error_message || '本轮未完成，请重试。');
       const delta = content.delta;
       if (content.type === 'text_delta' && delta) setStreamingResponse(prev => prev + delta);
       else if (content.raw_response) setStreamingResponse(content.raw_response);
@@ -235,26 +246,28 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
         setConversationListKey(k => k + 1);
       }
       if (r.current_agent) setCurrentAgent(r.current_agent);
-      if (r.is_error) {
-        setMessages(prev => [...prev, {
-          id: `err-${Date.now()}`, content: `系统异常: ${r.error_message}`,
-          type: 'ai', agent: r.current_agent || 'System', timestamp: new Date(),
-        }]);
-        setIsLoading(false); setStreamingResponse(''); return;
-      }
+      if (r.is_error) return interrupt(r.error_message || '本轮未完成，请重试。');
+      turnPending.current = false;
+      setIsLoading(false);
+      setStreamingResponse('');
       if (r.messages && Array.isArray(r.messages)) {
         const newMsgs: Message[] = r.messages.map((m) => ({
           id: `${Date.now()}-${Math.random()}`,
           content: m.content, type: m.agent === 'user' ? 'user' : 'ai',
           agent: m.agent, timestamp: new Date(),
-          metadata: (Array.isArray(r.citations) && r.citations.length > 0) || r.knowledge_status
-            ? { citations: r.citations || [], knowledge_status: r.knowledge_status }
-            : {},
+          metadata: { citations: r.citations || [], knowledge_status: r.knowledge_status },
         }));
         setMessages(prev => {
           const last = prev[prev.length - 1];
           const aiMsgs = newMsgs.filter((m: Message) => m.type === 'ai');
-          if (aiMsgs.length && last?.type === 'user') return [...prev, ...aiMsgs];
+          if (aiMsgs.length && last?.type === 'user') {
+            // Persisted history is one row per response, including multi-agent turns.
+            const final = aiMsgs[aiMsgs.length - 1];
+            return [...prev, {
+              ...final, content: aiMsgs.map(item => item.content).join('\n'),
+              metadata: { ...final.metadata, write_receipts: r.write_receipts },
+            }];
+          }
           return newMsgs;
         });
       }
@@ -270,12 +283,7 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
     ws.on('connected', onConnected);
     ws.on('error', onError);
     ws.on('auth_error', onError);
-    const onAiError = (event: WebSocketEvents['ai_error']) => {
-      setIsLoading(false);
-      setStreamingResponse('');
-      setMessages(prev => [...prev, { id: 'err-' + Date.now(), type: 'ai',
-        content: event.error || '本轮未完成，请重试。', agent: 'Aide', timestamp: new Date() }]);
-    };
+    const onAiError = (event: WebSocketEvents['ai_error']) => interrupt(event.error || '本轮未完成，请重试。');
     ws.on('ai_error', onAiError);
     ws.on('ai_response', onStream);
     ws.on('ai_thinking', onStream);
@@ -325,18 +333,26 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
     await loadHistory(cid);
   }, [loadHistory, historyRequest, isLoading, saveConversationId]);
 
-  const handleSendMessage = useCallback(async (content: string, mode: 'general' | 'medical' = 'general') => {
-    if (!content.trim() || isLoading) return;
+  const handleSendMessage = useCallback((content: string, mode: 'general' | 'medical' = 'general') => {
+    if (!content.trim() || isLoading || isRestoring || turnPending.current) return false;
+    const ws = getWebSocketService();
+    try {
+      if (!ws?.sendChatMessage(content.trim(), mode)) {
+        setWsError('连接已断开，请重新连接后发送');
+        return false;
+      }
+    } catch {
+      setWsError('消息未发出，草稿已保留。请检查连接。');
+      return false;
+    }
+    turnPending.current = true;
     setIsLoading(true); setStreamingResponse('');
     setMessages(prev => [...prev, {
-      id: `user-${Date.now()}`, content: content.trim(),
+      id: 'user-' + Date.now(), content: content.trim(),
       type: 'user', agent: 'user', timestamp: new Date(),
     }]);
-    const ws = getWebSocketService();
-    if (!ws?.sendChatMessage(content.trim(), mode)) {
-      setIsLoading(false); setWsError('连接已断开，请重新连接后发送');
-    }
-  }, [isLoading]);
+    return true;
+  }, [isLoading, isRestoring]);
 
   const handleLogout = () => {
     saveConversationId(null);

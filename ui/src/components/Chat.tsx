@@ -1,10 +1,10 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import type { ModelTarget } from '../studio/Navigation';
 import type { Message } from "../lib/types";
-import { readCitations } from '../lib/chat-payload';
+import { readCitations, writeReceiptLabels } from '../lib/chat-payload';
 import { ChatMarkdown } from "./ChatMarkdown";
 import type { WebSocketConnectionStatus } from "../lib/websocket";
-import { WifiOff, Send, History, Loader2, Bot, FileText, CheckSquare, MessageCircle, ArrowUpRight, User as UserIcon } from "lucide-react";
+import { CircleAlert, CheckCircle2, PencilLine, WifiOff, Send, History, Loader2, Bot, FileText, CheckSquare, MessageCircle, ArrowUpRight, User as UserIcon } from "lucide-react";
 import { WorkspaceHeader } from './workspace-header';
 import { Button } from './ui/button';
 import { ConversationList } from "./ConversationList";
@@ -13,7 +13,7 @@ import { useAppSelector } from "../store/hooks";
 interface ChatProps {
   target?: ModelTarget;
   messages: Message[];
-  onSendMessage: (message: string) => void;
+  onSendMessage: (message: string) => boolean;
   isLoading?: boolean;
   onStop?: () => void;
   streamingResponse?: string;
@@ -21,6 +21,15 @@ interface ChatProps {
   conversationId?: string | null;
   onSelectConversation?: (conversationId: string) => void;
   conversationListKey?: number;
+}
+
+function ReplyStatus() {
+  const [waiting, setWaiting] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setWaiting(true), 12000);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return <span role="status">{waiting ? '仍在等待模型回复，你可以继续等待或停止本轮。' : '正在等待模型回复…'}</span>;
 }
 
 export function Chat({
@@ -31,22 +40,17 @@ export function Chat({
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const [inputText, setInputText] = useState("");
   const [isComposing, setIsComposing] = useState(false);
-  const [isSending, setIsSending] = useState(false);
+  const composer = useRef<HTMLTextAreaElement>(null);
   const [showConversationList, setShowConversationList] = useState(false);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "instant" });
   }, [messages, streamingResponse]);
 
-  const handleSend = useCallback(async () => {
-    if (!inputText.trim() || wsStatus !== 'connected' || isLoading || isSending) return;
-    setIsSending(true);
-    try {
-      await onSendMessage(inputText);
-      setInputText("");
-    } catch { /* noop */ }
-    setIsSending(false);
-  }, [inputText, onSendMessage, wsStatus, isLoading, isSending]);
+  const handleSend = useCallback(() => {
+    if (!inputText.trim() || wsStatus !== 'connected' || isLoading) return;
+    if (onSendMessage(inputText)) setInputText('');
+  }, [inputText, onSendMessage, wsStatus, isLoading]);
 
   const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey && !isComposing) {
@@ -96,10 +100,28 @@ export function Chat({
         <div className="mx-auto max-w-4xl">
 
         {messages.map((msg, idx) => {
-          if (msg.content === "DISPLAY_SEAT_MAP") return null;
+          if (msg.type === 'system') {
+            const last = messages[idx - 1];
+            return <div key={msg.id} role="status" className="msg-error mb-4 flex flex-wrap items-center gap-3 px-4 py-3 text-sm">
+              <CircleAlert className="size-4 shrink-0" aria-hidden />
+              <div className="min-w-36 flex-1">
+                <p>{msg.content}</p>
+                <p className="mt-1 text-xs">涉及保存或更正时，请先核对记录，以免重复操作。</p>
+              </div>
+              {last?.type === 'user' && <Button variant="outline" size="sm" disabled={!!inputText || isLoading || !connected}
+                title={inputText ? '请先处理输入框中的草稿' : '放回输入框，确认后手动发送'}
+                onClick={() => { setInputText(last.content); composer.current?.focus(); }}>
+                <PencilLine className="mr-1 size-4" />重新编辑
+              </Button>}
+            </div>;
+          }
           const isUser = msg.type === 'user';
-          const isError = msg.content.startsWith('系统异常:');
           const citations = readCitations(msg.metadata?.citations);
+          const receipts = writeReceiptLabels(msg.metadata?.write_receipts);
+          const previous = messages[idx - 1];
+          const aboutNotes = /笔记|备忘|待办|记下来|\bnotes?\b|\bto-?dos?\b/iu;
+          const unconfirmed = Array.isArray(msg.metadata?.write_receipts) && receipts.length === 0
+            && (aboutNotes.test(msg.content) || (previous?.type === 'user' && aboutNotes.test(previous.content)));
           return (
             <div key={msg.id || idx} className={`flex mb-4 msg-enter ${isUser ? 'justify-end' : 'justify-start'}`} style={{ animationDelay: `${Math.min(idx * 30, 300)}ms` }}>
               {!isUser && (
@@ -110,9 +132,18 @@ export function Chat({
               <div className={`min-w-0 ${isUser ? 'max-w-[86%] sm:max-w-[78%]' : 'max-w-[92%] sm:max-w-[85%]'} overflow-hidden px-4 py-3 text-base leading-7 break-words ${
                 isUser
                   ? 'msg-user'
-                  : isError ? 'msg-error' : 'msg-ai'
+                  : 'msg-ai'
               }`}>
                 <ChatMarkdown content={msg.content} />
+                {!isUser && receipts.length > 0 && (
+                  <div className="mt-3 flex items-center gap-2 border-t pt-2 text-xs text-primary">
+                    <CheckCircle2 aria-hidden className="size-4 shrink-0" />
+                    <span>系统回执 · {receipts.join('、')}</span>
+                  </div>
+                )}
+                {!isUser && unconfirmed && (
+                  <p className="mt-3 border-t pt-2 text-xs text-muted-foreground">本轮没有笔记或待办的写入回执。</p>
+                )}
                 {!isUser && citations.length > 0 && (
                   <div className="mt-3 border-t border-blue-100 pt-2 space-y-1.5">
                     <p className="text-xs font-semibold text-slate-600">资料来源</p>
@@ -172,7 +203,7 @@ export function Chat({
             <div className="max-w-[78%] px-5 py-3 msg-ai">
               <div className="flex items-center gap-2 text-sm text-muted-foreground">
                 <Loader2 className="w-4 h-4 animate-spin text-primary" />
-                正在处理...
+                {onStop ? <ReplyStatus /> : '正在恢复会话…'}
               </div>
             </div>
           </div>
@@ -186,6 +217,7 @@ export function Chat({
         <div className="chat-input-container mx-auto max-w-4xl">
           <div className="flex items-end gap-1.5">
             <textarea
+              ref={composer}
               aria-label="聊天消息"
               rows={2}
               placeholder={connected ? "输入消息，Enter 发送，Shift + Enter 换行" : "等待聊天服务连接…"}
@@ -201,15 +233,15 @@ export function Chat({
             />
             {onStop ? <Button variant="outline" aria-label="停止生成" onClick={onStop}>停止</Button> : <button
               aria-label="发送消息"
-              disabled={!connected || !inputText.trim() || isSending || isLoading}
+              disabled={!connected || !inputText.trim() || isLoading}
               onClick={handleSend}
               className={`h-10 w-10 flex items-center justify-center rounded-xl transition-all duration-200 flex-shrink-0 ${
-                connected && inputText.trim() && !isSending
+                connected && inputText.trim()
                   ? 'bg-primary text-white hover:bg-primary/90'
                   : 'bg-muted text-muted-foreground cursor-not-allowed'
               }`}
             >
-              {isSending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+              <Send className="w-4 h-4" />
             </button>}
           </div>
         </div>

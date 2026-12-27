@@ -22,7 +22,7 @@ import time
 import httpx
 import uvicorn
 from fastapi import FastAPI, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from websockets.asyncio.client import connect
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -60,6 +60,8 @@ async def completion(request: Request):
     observed.append(tools)
     requests.append(payload["messages"])
     meta = {"model": payload["model"], "created": int(time.time()), "id": "chatcmpl-fixture"}
+    if payload["messages"][-1].get("content") == "trigger-upstream-error":
+        return JSONResponse({"error": {"message": "private-test-marker", "type": "internal_error"}}, status_code=503)
     if not payload.get("stream"):
         assert payload["model"] == "fixture-parser"
         assert "仅为联调的虚构示例。" in str(payload["messages"][-1])
@@ -138,6 +140,7 @@ async def exercise(base, auth_service):
             final = result["content"]["final_response"]
             assert not final.get("is_error"), final.get("error_message")
             assert "虚构测试回复完成" in str(final["messages"]), "Missing assembled content"
+            assert final["write_receipts"] == []
             assert any("consult_news_agent" in tools for tools in observed)
             cid = final["conversation_id"]
             history = await http.get("/api/conversations/" + cid + "/messages", headers=headers)
@@ -156,6 +159,9 @@ async def exercise(base, auth_service):
             await until(ws, lambda msg: msg["type"] == "ai_response" and msg["content"].get("type") == "completion")
             history = await http.get("/api/conversations/" + cid + "/messages", headers=headers)
             assert history.text.count("虚构测试回复完成") == 2
+            assert "hold-for-stop" in history.text, "Keep the original message visible in history"
+            assert "hold-for-stop" not in str(requests[-1]), "Do not replay a stopped instruction"
+            assert requests[-1][-1]["content"] == "再次测试"
             await ws.send(json.dumps({"type": "chat", "content": "medical-boundary-test", "metadata": {"mode": "medical"}}))
             result = await until(ws, lambda msg: msg["type"] == "ai_response" and msg["content"].get("type") == "completion")
             final = result["content"]["final_response"]
@@ -172,6 +178,11 @@ async def exercise(base, auth_service):
             assert final["current_agent"] == "Personal Assistant Agent"
             assert {"handoff", "tool_call", "tool_output"} <= {event["type"] for event in final["events"]}
             assert "owner-only-fixture" not in str(final["events"])
+            assert final["write_receipts"] == ["note_saved"]
+            stored = await http.get("/api/conversations/" + final["conversation_id"] + "/messages", headers=headers)
+            stored.raise_for_status()
+            saved = [json.loads(m["extra_data"]) for m in stored.json()["data"] if m.get("extra_data")]
+            assert saved == [{"write_receipts": ["note_saved"]}], "Only safe write receipts belong in history"
             user_id = credentials["user_info"]["user_id"]
             notes = await http.get(f"/api/notes/{user_id}", headers=headers)
             notes.raise_for_status()
@@ -182,6 +193,22 @@ async def exercise(base, auth_service):
             await asyncio.wait_for(ws.wait_closed(), timeout=5)
             assert ws.close_code == 4001
     print("PASS  Agent stream, persisted history, cancellation and session revocation.")
+
+
+async def browser_roundtrip(base, auth_service, marker):
+    """Use a fresh synthetic owner. Only forward OS and browser paths to Node."""
+    username, password = "roundtrip-user", secrets.token_urlsafe()
+    auth_service.create_account(username, password)
+    allowed = {
+        "PATH", "HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "SYSTEMROOT", "WINDIR",
+        "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "TEMP", "TMP", "TMPDIR", "COMSPEC",
+        "PATHEXT", "LANG", "LC_ALL", "XDG_CACHE_HOME", "PLAYWRIGHT_BROWSERS_PATH", "AIDE_BROWSER_CHANNEL",
+    }
+    env = {name: value for name, value in os.environ.items() if name.upper() in allowed}
+    env.update(AIDE_SMOKE_USERNAME=username, AIDE_SMOKE_PASSWORD=password,
+               AIDE_SMOKE_MARKER=marker, AIDE_SMOKE_BASE_URL=base)
+    await asyncio.to_thread(subprocess.run, ["node", "e2e/chat-roundtrip.mjs"], cwd=ROOT / "ui",
+                            env=env, check=True, timeout=185)
 
 
 async def browser_check(base, auth_service):
@@ -219,6 +246,9 @@ async def run(tmp: Path, external: bool, browser: bool):
                 await exercise(base, auth_service)
                 if browser:
                     await browser_check(base, auth_service)
+                    assert "trigger-upstream-error" not in str(requests[-1]), "Do not replay a failed instruction"
+                    assert any(row.get("content") == "编辑后重试" for row in requests[-1])
+                    await browser_roundtrip(base, auth_service, "虚构测试回复完成")
 
         if not external:
             return await check()

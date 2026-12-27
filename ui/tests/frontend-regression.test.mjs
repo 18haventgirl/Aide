@@ -157,6 +157,28 @@ test('malformed citation entries and non-text metadata cannot reach rendered sou
   assert.deepEqual(app.parseMessageMetadata('[1,2]'), {});
 });
 
+test('only recognized server receipts can label a saved item', () => {
+  assert.deepEqual(app.writeReceiptLabels(['note_saved', 'todo_completed', 'todo_saved']),
+    ['笔记已保存', '待办已完成', '待办已保存']);
+  assert.deepEqual(app.writeReceiptLabels(['constructor', 'unknown', 'toString', {}, null, '__proto__']), []);
+  assert.equal(app.parseChatResponse({events: [{type: 'tool_output'}]}).events[0].type, 'tool_output');
+  const generated = app.parseChatResponse({ messages: [{ content: 'note_saved' }], write_receipts: null });
+  assert.deepEqual(app.writeReceiptLabels(generated.write_receipts), []);
+  const reply = app.parseChatResponse({ final_response: {write_receipts: ['note_saved', 12]} });
+  assert.deepEqual(reply.final_response.write_receipts, ['note_saved']);
+});
+
+test('history orders tied timestamps and restores edits only for unanswered turns', () => {
+  const rows = ['human', 'human', 'ai', 'human'].map((sender_type, index) => ({
+    id: 9 + index, sender_type, content: 'message ' + index, created_at: '2026-10-09T11:00:00',
+  })).reverse();
+  const messages = app.historyMessages(rows);
+  assert.deepEqual(messages.map(m => m.type), ['user', 'system', 'user', 'ai', 'user', 'system']);
+  assert.deepEqual(messages.filter(m => m.type !== 'system').map(m => m.id), ['9', '10', '11', '12']);
+  assert.equal(rows[0].id, 12);
+  assert.deepEqual(app.historyMessages([]), []);
+});
+
 test('socket text deltas preserve whitespace and reject unexpected values', () => {
   const event = { type: 'text_delta', conversation_id: 'a', current_agent: 'Triage Agent', delta: '\n  下一行' };
   assert.deepEqual(app.parseChatResponse(event), event);
