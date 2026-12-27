@@ -1,0 +1,5 @@
+# Set AIDE_PUBLIC_ORIGIN in Caddy's own environment, including the scheme.
+# The host proxy reaches the loopback port. The CI gateway uses a private service name.
+{$AIDE_PUBLIC_ORIGIN} {
+	reverse_proxy {$AIDE_UPSTREAM:127.0.0.1:8000}
+}

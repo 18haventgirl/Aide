@@ -163,26 +163,37 @@ jobs:
           test "$(docker compose exec -T aide id -u)" = 10001
           curl -fsS http://127.0.0.1:8000/api/health
           curl -fsS http://127.0.0.1:8000/demo | grep -q 'id="root"'
-      - name: Verify the account survives container replacement
+      - name: Exercise live backup, restore into an empty volume and HTTPS session semantics
+        env:
+          AIDE_PUBLIC_ORIGIN: https://127.0.0.1:8443
         run: |
+          set -euo pipefail
+          umask 077
           export SMOKE_PASSWORD="$(python -c 'import secrets; print(secrets.token_urlsafe(24))')"
           printf '%s\n' "$SMOKE_PASSWORD" | docker compose exec -T aide python accounts.py create ci-user --password-stdin
           docker compose up --no-build --force-recreate --wait --wait-timeout 90
-          python - <<'PY'
-          from urllib.request import Request, urlopen
-          import json, os
-          body = json.dumps({"username": "ci-user", "password": os.environ["SMOKE_PASSWORD"]}).encode()
-          request = Request("http://127.0.0.1:8000/api/auth/login", data=body, headers={"Content-Type": "application/json"})
-          with urlopen(request, timeout=10) as response:
-              assert json.load(response)["success"]
-          PY
-      - name: Verify an online backup and a restore into a separate file
-        run: |
+          python scripts/smoke_recovery.py --seed
           docker compose exec -T aide python backup.py create /data/test-backup.sqlite
           docker compose exec -T aide python backup.py verify /data/test-backup.sqlite
-          docker compose exec -T aide python backup.py restore /data/test-backup.sqlite /data/test-restore.sqlite
-          docker compose exec -T aide python backup.py verify /data/test-restore.sqlite
+          docker compose cp aide:/data/test-backup.sqlite "$RUNNER_TEMP/snapshot.sqlite"
+          export AIDE_PORT=8011
+          recovery=(docker compose -p aide-drill -f compose.yaml -f compose.production.yaml -f deploy/compose.drill.yaml)
+          "${recovery[@]}" run -T --rm --no-deps aide python backup.py restore - /data/aide.sqlite < "$RUNNER_TEMP/snapshot.sqlite"
+          "${recovery[@]}" up --no-build --wait --wait-timeout 100
+          for attempt in {1..30}; do
+            if "${recovery[@]}" exec -T gateway cat /data/caddy/pki/authorities/local/root.crt > "$RUNNER_TEMP/drill.crt" 2>/dev/null; then
+              if curl -fsS --cacert "$RUNNER_TEMP/drill.crt" https://127.0.0.1:8443/api/health; then break; fi
+            fi
+            sleep 1
+          done
+          python scripts/smoke_recovery.py --verify "$RUNNER_TEMP/drill.crt"
       - if: failure()
         run: docker compose logs --tail 80
-      - if: always()
-        run: docker compose down -v
+      - name: Remove the two disposable CI projects
+        if: always()
+        env:
+          AIDE_PUBLIC_ORIGIN: https://127.0.0.1:8443
+          AIDE_PORT: "8011"
+        run: |
+          docker compose -p aide-drill -f compose.yaml -f compose.production.yaml -f deploy/compose.drill.yaml down -v
+          docker compose down -v

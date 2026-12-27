@@ -1,0 +1,17 @@
+# Recovery drill only. Do not expose the internal CA or reuse its data volume.
+services:
+  gateway:
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    depends_on:
+      aide:
+        condition: service_healthy
+    environment:
+      AIDE_PUBLIC_ORIGIN: https://127.0.0.1:8443
+      AIDE_UPSTREAM: aide:8000
+    ports:
+      - "127.0.0.1:8443:8443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+    tmpfs:
+      - /data
+      - /config
