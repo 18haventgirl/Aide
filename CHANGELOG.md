@@ -1,0 +1,31 @@
+# 版本记录
+
+## 2.0.0 · 2026-12-27
+
+开发分支 [`feature/aide-evidence-studio`](https://github.com/18haventgirl/Aide/tree/feature/aide-evidence-studio) · [下载演示](demo/Aide-demo.zip) · [升级和恢复手册](docs/deployment.md) · [可复现结果](docs/quality.md)
+
+### 基线与归属
+
+本轮从 `codex/medical-layout-fixtures` 的 [`5225b87`](https://github.com/18haventgirl/Aide/commit/5225b8737cd3747b5768524bcb73cb2bc01b11d4) 出发，在 [`5494281`](https://github.com/18haventgirl/Aide/commit/549428145b1611e3680ca2bc81a418fc6d007dad) 保留合并历史并整合 `codex/medical-rag-data-upgrade` 的 [`35dac5b`](https://github.com/18haventgirl/Aide/commit/35dac5ba178a64969429ef35ac12a893e3e141ec)。原有项目提供病历版面解析、健康记录历史、Agent 对话和资料检索研究。默认分支与其他开发线保持独立。
+
+### 产品与工程改动
+
+| 变更 | 代表提交 | 验证方式 |
+| --- | --- | --- |
+| 本地账号与服务端身份校验，WebSocket 会话和标签页切换保护 | [`cc2e1e3`](https://github.com/18haventgirl/Aide/commit/cc2e1e3506ae8e08b7c65bf0554bb5b7be3780ff)、[`3952126`](https://github.com/18haventgirl/Aide/commit/3952126ac09d3423ada79b0aa9c3def81dee4e85) | 旧会话、归属、权限、切换账号和退出 |
+| 本地字段提取、原文引用、健康概览、就诊对比与复诊清单 | [`ae5c25d`](https://github.com/18haventgirl/Aide/commit/ae5c25dd5f4149145a6e7a7ce31a0734dc142675)、[`4994411`](https://github.com/18haventgirl/Aide/commit/499441186816b1f1e67cf95b218b396039e41a2a) | [浏览器回归](ui/e2e/studio.mjs) |
+| 个人空间在导出前重新核对字段和来源，支持重试与取消 | [`cbe3ca4`](https://github.com/18haventgirl/Aide/commit/cbe3ca49e28f9592722c1ffa93ec7941a84295c7) | [跨设备更正与打印回归](ui/e2e/studio.mjs) |
+| Web Worker、中文检索、时间范围、数值条件及回归题 | [`34f11c7`](https://github.com/18haventgirl/Aide/commit/34f11c7a7b503f378d4ab9703a70eb1759e06f31)、[`cd0eab3`](https://github.com/18haventgirl/Aide/commit/cd0eab341f57ec08f8803382f91ffb51877e2a33) | [评测入口](ui/eval/evaluate.mjs) |
+| Agent 的流式持久化、取消、MCP、外部解析目标确认 | [`077691f`](https://github.com/18haventgirl/Aide/commit/077691f81dd0e9ddeebfd3ea3ef347dbce219e64)、[`b01c94f`](https://github.com/18haventgirl/Aide/commit/b01c94f982e523b61a464026a54872108cdcd29c)、[`f8cf056`](https://github.com/18haventgirl/Aide/commit/f8cf056af5c23d6ed848ce5805af6ec9e55c2b95) | [本机模型联调](scripts/smoke_agents.py) |
+| 前端依赖与 PDF 资源更新、Unicode 路径、单文件演示 | [`12252e0`](https://github.com/18haventgirl/Aide/commit/12252e08cd85dd0fd4fc09b591f050ebf64a7a62)、[`3d842eb`](https://github.com/18haventgirl/Aide/commit/3d842eb650cf86576ea50d35bb38d39b3fd5f947)、[`631e932`](https://github.com/18haventgirl/Aide/commit/631e93217b78f0027084bebcbd94d6adde8ae9c2)、[`bf93e5e`](https://github.com/18haventgirl/Aide/commit/bf93e5e5985a53bdb00585f9e609d10986204c27) | [脱网回归](ui/e2e/standalone.mjs) |
+| 本地启动器、运行包、镜像及独立恢复演练 | [`af10f42`](https://github.com/18haventgirl/Aide/commit/af10f4220849afaaf1368056f59e147e0650a9ec)、[`5528d83`](https://github.com/18haventgirl/Aide/commit/5528d83e044bc0fe90dfc7852eba92cc47897227)、[`8418242`](https://github.com/18haventgirl/Aide/commit/84182420d50da764eef37e84d238ecb9e4715e2e)、[`8baf913`](https://github.com/18haventgirl/Aide/commit/8baf913aa9a27354887bc28f7d8c8d191c5e957f)、[`bd2617d`](https://github.com/18haventgirl/Aide/commit/bd2617de9e6641b40c3cad2f0258c548b5a57a1b) | [构建与检查](.github/workflows/verify.yml) |
+
+### 升级前需要确认的变化
+
+- 移除共享演示登录。示例空间使用虚构记录，不写入个人数据库。真实账号由可信终端创建，旧共享用户编号不会自动映射给新账号。
+- 浏览器改用同源 HttpOnly Cookie，不再通过 URL 传递认证令牌。旧版客户端需更新。生产环境必须设置精确的 HTTPS 来源并关闭 SQL 调试日志。
+- 默认启动路径不再依赖模型、显卡或独立 MCP 服务。外部解析需确认模型目标。资料库、OCR、模型适配器分别按需安装。
+- 本地启动器默认使用仓库根目录 `data/aide.sqlite`，容器使用独立卷。先核对原有路径和数据归属，保留旧版程序与快照，在新目录演练恢复。不能保证任意历史版本的数据库与 2.0 直接互通。
+- 发布包不包含业务数据库、模型权重、原始语料或密钥。备份、历史和用户导出的文件需要单独保护。
+
+这里的版本号标识仓库中的应用和构建产物。线上环境、托管域名和外部模型需要部署方另行配置。

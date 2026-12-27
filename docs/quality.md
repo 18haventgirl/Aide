@@ -1,0 +1,123 @@
+# 验证记录与复现
+
+[项目首页](../README.md) · [运行与恢复](deployment.md) · [验证流水线](../.github/workflows/verify.yml) · [五项远端任务](https://github.com/18haventgirl/Aide/actions/runs/52052062574)
+
+以下记录对应 2026 年 12 月 27 日的 [`cbe3ca4`](https://github.com/18haventgirl/Aide/commit/cbe3ca49e28f9592722c1ffa93ec7941a84295c7)。所有产品演示与浏览器回归只使用虚构信息。测试数字分别来自不同层级，有重叠，不能相加作为总用例数。
+
+## 检索到底测了什么
+
+[样例生成器](../backend/build_evidence_demo.py)通过项目的本地解析与字段投影生成[固定档案](../ui/src/studio/demo.json)。共有 20 条记录、74 个可索引字段。评测日期固定在 2026-11-15，便于重放“昨天”和“上周”。
+
+[55 道中文为主的开发题](../ui/eval/questions.json)记录预期的 `记录 ID:修订号:字段名`。每条返回值都必须能在本轮索引中解析。检索结果按字段判定，命中正确记录但选错字段仍算错。
+
+| 指标 | 计算方式 | BM25 | BM25 + 字段意图 + RRF |
+| --- | --- | ---: | ---: |
+| 首条命中 | 目标等于结果列表首项 | 23/30 | 30/30 |
+| 前三命中 | 目标出现在前三项内 | 23/30 | 30/30 |
+| 多字段集合完全命中 | 返回数量相等且包含全部目标 | 2/5 | 5/5 |
+| 缺项处理 | 无返回字段且结果为 `no_match` | 10/10 | 10/10 |
+| 越界处理 | 无返回字段且结果为 `out_of_scope` | 10/10 | 10/10 |
+
+两组使用同一档案、分词、日期和类型范围、数值判断、极值计算与越界规则。BM25 基线关闭字段意图识别和对应的字段限制。混合方案增加字段候选和约束，按 `1 / (60 + rank)` 累计倒数排名分。两组差异同时包含候选选择与排序的变化，不能把全部提升单独归因于 RRF。
+
+例如“上次脉搏多少”在样例中对应“静息心率”。只按关键词匹配容易漏掉该字段。混合方案先识别字段，再从有明确时间的测量中选取最近一次。“上次就诊的诊断”也不能因为最近一份没有记录，就拿更早的内容填补。
+
+**局限**　这些问题和规则在开发过程中一同调整过。题目已公开，数据来自同一个虚构档案，未进行独立盲测。它们只能说明这组约定行为在当前版本成立，不能用作真实场景准确率、医疗安全性或模型能力证明。
+
+### 日期和数值的独立校验
+
+[生成式回归脚本](../ui/eval/calendar.mjs)构造 24 份档案，每份有 16 天、每天两次的测量和一条时间未知的干扰记录。每个样本从构造时的数组直接计算预期结果，检查 14 种问题的完整结果序列，共 **336 项断言**。覆盖跨月、闰日、日期乱序、同日多次、旧版单位、严格与包含边界、空集合，另外在备注里放入干扰数字。这里的 336 是断言数量。
+
+趋势图展示每天最后一笔有时间依据的测量，用户可以回看同日记录。数值检索则遍历全部符合条件的测量。搜索“体温高于 37 或低于 36”时会提示拆分，不会静默放宽为普通关键词查询。体温筛选只处理摄氏度，心率只处理每分钟次数。
+
+## 本机耗时
+
+Windows x64，Intel Core i5-12400F，Node.js 24.14.0。对每个规模，将 30 道查找题与 5 道集合题各执行 25 轮，前 5 轮预热，剩余 700 次按最近秩计算分位数。下表报告 5 次独立 Node 进程的中位数。200 条的输入由同一批记录复制十份并重新分配 ID 得到。
+
+| 索引规模 | 构建索引 | 热查询 P50 | 热查询 P95 | 5 轮 P95 范围 |
+| --- | ---: | ---: | ---: | ---: |
+| 20 条 / 74 字段 | 0.392 ms | 0.028 ms | 0.074 ms | 0.070–0.083 ms |
+| 200 条 / 740 字段 | 3.021 ms | 0.144 ms | 0.527 ms | 0.505–0.620 ms |
+
+计时只覆盖 Node 中的同步 `engine.search`。不包括请求、索引构建、Worker 启动与消息传输、DOM 渲染和文件读取。重复样例的词表多样性有限，不能代表真实档案、移动端或并发服务延迟。页面上的单次检索计时不等于此处的分位数。
+
+## 本地与远端检查
+
+| 范围 | 实际验证 | 解释 |
+| --- | --- | --- |
+| Python 扩展环境 | 316 项，310 通过，6 跳过 | 含真实本地 OCR 和 8 类合成文件。具体跳过项见下文 |
+| 前端 | ESLint 零警告、TypeScript 编译检查、51 项单测通过 | 客户端 27 项、健康记录 6 项、工作区 18 项 |
+| 浏览器 | Chromium 流程和本机 Chrome 实测通过 | 搜索、移动端导入、来源核查、原件预览、跨标签页退出、导出时跨设备更正、取消与重试、Markdown 和 A4 PDF |
+| 自动无障碍检测 | 7 个界面未报告所选规则的违规项 | axe 覆盖概览、来源、对比、复诊清单、手机概览、登录与解析。不能替代人工键盘与读屏验收 |
+| 离线文件 | 断网打开、查询、导入、回查、导出、重置 | 确认未发起网络请求，压缩包只含一个与源码构建一致的 HTML |
+| 模型与 MCP | 真实 SDK、HTTP、WebSocket、进程内与外部 MCP | 模型上游使用本机可控响应。核查目标变化、流式回复、取消、再次发送、工具交接与账号归属。没有测试真实商业模型效果或费用 |
+| 容器与恢复 | [独立数据卷和 HTTPS 演练](https://github.com/18haventgirl/Aide/actions/runs/52052062574/job/160945203197)通过 | 验证 UID 10001、重建后账号、备份去会话、完整性、真实 TLS、受保护 Cookie、读回测量和退出失效 |
+| Windows | [中文路径下的两套入口](https://github.com/18haventgirl/Aide/actions/runs/52052062574/job/160945203149) | 分别在带空格和汉字的目录中从源码与运行包安装，检查批处理和 PowerShell 启动脚本 |
+| 依赖 | npm audit 报告从 31 项降到 0 项，pip-audit 对 22 个核心锁定包报告 0 项 | 仅代表执行时公告库的匹配结果，不覆盖所有可选依赖、基础镜像和应用逻辑 |
+
+Python 的四项资料回放测试缺少与历史校验值一致的中文网页或渲染文本，涉及头痛原页两项、睡眠原文一项、三篇症状来源联合回放一项。另两项为 USDA 与 MedlinePlus 的旧版导入场景，受[中文资料准入策略](../backend/medical/data_registry.py)限制。当前测试会验证本地存在文件也不能启用这些导入。未将下载的资料、个人文件或模型权重打包分发。
+
+[清单导出回归](../ui/e2e/studio.mjs)先模拟一次读取失败，确认可以重试，检查核对请求没有携带手写问题。随后延迟请求并取消打印，确认只有重新发起并通过检查后才会打印。最后在确认框保持打开的情况下，通过另一次 API 请求更正同一条记录。此时没有额外文件下载，失效的引用会从清单中移除。
+
+核心版联调检查聊天能力已关闭。扩展版联调验证浏览器 Cookie 连接及非浏览器 Bearer 连接的 WebSocket 欢迎消息。两个本机配置各执行了 12 项客户端契约测试，均无跳过。CI 的精简与扩展作业依赖不同，OCR 样例在 Web 作业中另行生成，各作业的跳过数因此不同。
+
+本机 Windows 在 Node.js 24.14.0 下使用 npm 10.9.8 复验了干净安装。机器上现有的 npm 11.9.0 安装在 `npm ci` 时出现内部 `minizlib` 与 `minipass` 依赖不兼容，因而通过 [`AIDE_NPM_CLI`](deployment.md) 选择了另一套已安装的 npm。该处理只影响当前进程，预编译包无须 npm。PowerShell 脚本在 PowerShell 7 下通过。若系统策略禁止运行脚本，可直接用 `start.bat`。
+
+## 在源码目录复现
+
+以下命令使用 Python 3.11 和 Node 24.14+，在仓库根目录的 POSIX shell 中运行。开始前不要指向真实数据库，临时目录只存放本次合成资料。Windows 使用 PowerShell 时，可直接在 `ui/` 执行相同的 npm 命令，其余命令按[流水线文件](../.github/workflows/verify.yml)设置对应的环境变量。
+
+### 前端、基线与离线演示
+
+```bash
+cd ui
+npm ci
+npm run check
+npm run eval:studio
+node eval/evaluate.mjs --json
+npm run build
+npm run build:demo
+npx --no-install playwright install --only-shell chromium
+npm run test:demo
+cd ..
+python3.11 scripts/package_release.py --check-demo
+python3.11 scripts/package_release.py --verify
+```
+
+运行 `node eval/evaluate.mjs --json` 可看到两组题目统计、具体漏检与当次时间分位数。重复五次可以核算表格的统计口径。若有意修改离线演示，请先重新构建并完成断网测试，再执行 `python3.11 scripts/package_release.py --update-demo`，检查并提交 `demo/` 下两份公开文件。
+
+### 核心服务、8 类样例与浏览器
+
+```bash
+python3.11 -m venv .venv-ci
+. .venv-ci/bin/activate
+python -m pip install --only-binary=:all: --require-hashes -r backend/requirements-core.lock -r backend/requirements-test.lock
+python -m pip install -r backend/requirements-test-ocr.txt
+python -m pip check
+export FIXTURES="$(mktemp -d)"
+export PYTHON_DOTENV_DISABLED=1 DB_TYPE=sqlite SQLITE_PATH="$FIXTURES/test.sqlite"
+export MEDICAL_PARSER_TEST_FIXTURES="$FIXTURES/formats"
+python backend/tests/create_medical_parser_fixtures.py "$MEDICAL_PARSER_TEST_FIXTURES"
+(cd backend && python build_evidence_demo.py --check)
+(cd backend && PYTHONPATH=tests python -m unittest -v test_sessions test_backup test_evidence_studio test_health_record_api test_health_memory test_medical_parser test_conversation_deletion)
+AIDE_SMOKE_PDF="$MEDICAL_PARSER_TEST_FIXTURES/matrix-20261009-native.pdf" python scripts/smoke.py --browser --artifacts output/playwright
+```
+
+生成图片和 PDF 需要中文字体，Ubuntu 验证环境使用 `fonts-noto-cjk`。八类样例为 TXT、DOCX、文字 PDF、混合 PDF、扫描 PDF、PNG、JPG、JPEG。它们检查具体文件与字段，无法保证任意医院版式可用。可用 `AIDE_BROWSER_CHANNEL=chrome` 指向已安装的 Chrome。
+
+### 扩展回归与模型联调
+
+接上节，在同一份隔离测试环境中增加 Agent 依赖。使用本地测试上游，无需设置真实 API 密钥。
+
+```bash
+python -m pip install -r backend/requirements-assistant.txt
+python -m pip check
+export CHROMA_PERSIST_DIR="$FIXTURES/chroma"
+export OPENAI_AGENTS_DISABLE_TRACING=1 HF_HUB_OFFLINE=1
+export LITELLM_LOCAL_MODEL_COST_MAP=True ANONYMIZED_TELEMETRY=False
+(cd backend && python -m unittest discover -s tests -p 'test_*.py' -v)
+python scripts/smoke_agents.py --browser
+python scripts/smoke_agents.py --external
+```
+
+用 `npm audit`（在 `ui/` 中）和 `pip-audit --disable-pip --require-hashes -r backend/requirements-core.lock`（需单独安装 pip-audit）复核依赖公告。公告库与软件版本变化时应重新评估，不能把一次通过作为长期保证。

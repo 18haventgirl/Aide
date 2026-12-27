@@ -1,0 +1,164 @@
+# Aide 2.0 部署与恢复
+
+[回到项目](../README.md) · [本地运行包](portable.md) · [验证清单](quality.md) · [变更记录](../CHANGELOG.md)
+
+Aide 面向个人和小规模自托管场景。建议先用虚构资料走完导入、更正、备份和恢复，再决定是否接入真实数据。当前部署单进程使用 SQLite，任务取消、登录限速和并发控制都在进程内。多副本、共享网络盘和多进程写入未纳入交付范围。
+
+## 先选运行方式
+
+| 方式 | 依赖 | 保存位置 | 能力 |
+| --- | --- | --- | --- |
+| [离线演示 ZIP](../demo/Aide-demo.zip) | 现代浏览器 | 当前页面内存 | 虚构档案、检索、对比、模拟导入和导出 |
+| [本地运行包](portable.md) | Python 3.11 | `data/aide.sqlite` | 已编译网页、账号、核心解析与持久化 |
+| 本地源码 | Python 3.11、Node.js 24.14+ 和 npm | `data/aide.sqlite` | 同上，可重建网页 |
+| Docker Compose | 支持 `--wait` 的 Compose v2 | `archive` 卷内的 `/data/aide.sqlite` | 单服务、回环端口、健康检查 |
+| 独立扩展环境 | Python 3.11 和按需安装的依赖 | `SQLITE_PATH` | OCR、模型解析、Agent 与 MCP 可分别启用 |
+
+运行包和本地启动器强制使用本地解析，关闭 Agent，忽略开发环境的 `.env`。核心镜像内没有 OCR 或模型 SDK。启用这些功能时请使用下文的独立环境。
+
+## 本地运行
+
+从当前分支根目录执行。以下 POSIX 命令中的 `python3.11 scripts/aide.py`，在 Windows 可替换为 `.\start.bat`。路径包含空格时请加引号。
+
+```bash
+python3.11 scripts/aide.py setup
+python3.11 scripts/aide.py check
+python3.11 scripts/aide.py create alex
+python3.11 scripts/aide.py serve
+```
+
+首次启动自动安装带哈希校验的核心依赖到 `.venv-core`，源码版在缺少构建产物时构建 UI。`check` 验证模块、配置和前端入口。服务在前台运行，Ctrl+C 停止。在另一终端用 `python3.11 scripts/aide.py status` 检查实际服务与数据库。
+
+- 打开 [示例](http://127.0.0.1:8000/demo) 或 [登录](http://127.0.0.1:8000/login)。本地服务只监听 `127.0.0.1`。端口占用时在启动与状态命令中都加 `--port 8010`。
+- `create alex` 和 `reset alex` 使用不回显的交互输入。密码支持 12–256 个字符。重设密码撤销该账号的所有现有会话。`--password-stdin` 仅用于可信管道，不要把密码写进命令行、脚本或仓库。
+- 数据目录可由 `--data-dir` 或 `AIDE_DATA_DIR` 固定。创建账号、启动、重置和备份必须指向同一目录。
+- 更新源码后，若锁文件变化，先在 `ui/` 中执行 `npm ci`。随后回到根目录重新运行 `setup` 以重建页面。源码和预编译包分别放在独立目录，避免混用旧的静态文件。
+
+如果本机有多套 Node.js，可把 `AIDE_NPM_CLI` 设置为一套可信 npm 安装中 `bin/npm-cli.js` 的绝对路径，再运行 `setup`。启动器会使用当前环境的 Node.js 运行指定的 npm，不会替换全局工具。此选项只对从源码构建网页有效。
+
+## Docker 与 HTTPS
+
+### 本机验证
+
+```bash
+docker compose config --quiet
+docker compose up -d --build --wait
+docker compose exec aide python accounts.py create alex
+curl -fsS http://127.0.0.1:8000/api/health
+docker compose ps
+```
+
+[基础配置](../compose.yaml)只发布 `127.0.0.1:8000`。可用 `AIDE_PORT` 更换宿主端口。镜像固定 Node 和 Python 基础镜像摘要，安装锁定的核心依赖，以 UID 10001、只读根文件系统运行，只有数据卷和临时目录需要写权限。服务名为 `aide`。现有挂载目录需要为容器用户提供读写权限，避免给所有本机用户开放权限。
+
+### 生产模式
+
+准备独立域名和 HTTPS 反向代理。下面假设代理在宿主机运行。将样例域名换成真实站点，保留协议和非默认端口，去掉路径、查询串和末尾斜线。请保持同一个 Compose 项目名，避免意外连接空卷。
+
+```bash
+export AIDE_PUBLIC_ORIGIN=https://aide.example.com
+export AIDE_IMAGE_TAG="$(git rev-parse --short=12 HEAD)"
+docker compose -f compose.yaml -f compose.production.yaml config --quiet
+docker compose -f compose.yaml -f compose.production.yaml up -d --build --wait
+docker compose -f compose.yaml -f compose.production.yaml exec aide python accounts.py create alex
+```
+
+生产命令始终同时指定两个文件。仅执行基础配置会还原为本机开发模式。应用检查 HTTPS 来源并关闭在线 API 文档，但 TLS 在代理层终止。不要将容器端口直接暴露到公网。
+
+仓库提供 [Caddyfile](../deploy/Caddyfile)。给 **Caddy 进程** 配置同一个 `AIDE_PUBLIC_ORIGIN`，宿主机代理默认转发到 `127.0.0.1:8000`。若修改了本机端口，同时设置 `AIDE_UPSTREAM`。先运行 `caddy validate --config deploy/Caddyfile --adapter caddyfile`，再在已有代理管理流程中加载。已有 Caddy 站点应合并站点配置，避免覆盖其他服务。证书签发及存储按 [Caddy 自动 HTTPS 文档](https://caddyserver.com/docs/automatic-https) 配置。[反向代理](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy)可处理 WebSocket 升级。
+
+在代理上限制不可信流量和请求体大小，核对访问日志的脱敏与保存期限。应用层默认不信任转发地址，代理后的请求可能共享同一个登录限速配额。需要多租户或大流量时，应先在可信网关设计按来源限流与配额策略。
+
+### 上线验收
+
+- 通过正式域名请求 `/api/health`，预期 `status` 和 `database` 都为 `healthy`。该探针执行数据库查询，无法证明磁盘可写、OCR 可用或外部模型在线。
+- 未登录直接访问 `/api/evidence` 应得到 401。跨来源写入应得到 403。检查登录响应使用 `__Host-aide`，带 `Secure`、`HttpOnly` 和 `SameSite=Strict`。退出后旧会话应失效。
+- 用虚构记录验证创建、更正、回查、清单导出和容器重建后的持久性。核对 [Actions 验证流程](../.github/workflows/verify.yml)中对独立恢复卷和 HTTPS 的检查。
+- 建立错误率、存储余量、备份时效、恢复结果及证书到期监测。故障定位可记录 `X-Request-ID` 和错误类型，避免保存请求正文、Cookie、原件或模型上下文。
+
+## 备份与恢复
+
+快照含密码哈希、草稿、提取原文、历史版本和其他个人记录。**数据库、备份和下载的清单都是明文文件**。使用受控的加密存储，在不同故障域保留副本。备份命令使用 SQLite 在线备份 API，包含已提交的 WAL 变更，清除登录会话，检查表结构、完整性和外键。只恢复来历可信的本系统备份。
+
+### 本地目录恢复
+
+```bash
+python3.11 scripts/aide.py backup before-upgrade.sqlite
+.venv-core/bin/python backend/backup.py verify before-upgrade.sqlite
+mkdir restored-data
+.venv-core/bin/python backend/backup.py restore before-upgrade.sqlite restored-data/aide.sqlite
+python3.11 scripts/aide.py serve --data-dir restored-data --port 8011
+```
+
+Windows 直接参考[运行包中的 PowerShell 命令](portable.md#恢复到新目录)。目标文件必须不存在，父目录应已创建且支持硬链接。恢复先写到独立临时目录，校验合格后再发布。保留旧目录，确认新版数据后再切换。
+
+### 用新数据卷演练
+
+以下命令使用 POSIX shell。示例从本机 Compose 服务备份，生产服务请沿用上文的两个配置文件、相同的源项目名与环境变量。请给每次备份和恢复项目取新名称。
+
+```bash
+umask 077
+docker compose exec -T aide python backup.py create /data/before-upgrade.sqlite
+docker compose exec -T aide python backup.py verify /data/before-upgrade.sqlite
+docker compose cp aide:/data/before-upgrade.sqlite ./before-upgrade.sqlite
+export AIDE_PORT=8011
+docker compose -p aide-restore run --rm -T --no-deps aide python backup.py restore - /data/aide.sqlite < before-upgrade.sqlite
+docker compose -p aide-restore up -d --no-build --wait
+curl -fsS http://127.0.0.1:8011/api/health
+```
+
+恢复进程只从标准输入读取备份，不需要宿主机目录挂载。检查新实例的账号、最后几条记录、原文定位和清单。此处默认在回环地址演练。正式切换前先暂停写入，做最后一次快照，在全新的项目卷中按生产配置重做恢复，再切换代理。**切勿在有业务数据的项目上运行 `docker compose down -v`**。CI 中的删卷操作仅针对本次创建的临时测试项目。
+
+恢复不会复活登录会话，但会恢复快照时的密码哈希。根据快照时间重设受影响账号的密码。备份不含代码、TLS 证书、外部模型配置或外部知识库。保留对应的镜像摘要、提交、配置和密钥版本，以便回退。旧版共享用户编号不会自动归属新账号，旧数据应在副本上单独核对归属与兼容性。
+
+## 模型与数据流向
+
+核心检索只在浏览器中处理提问。个人空间仍需将录入数据和上传内容发送至自己的 Aide 服务器。页面取得当前账号最近最多 200 条记录、20 万个字段值字符的快照，按需读取原文。索引不包含单独的姓名、年龄、文件名或聊天原文，但自由文本仍可能包含个人信息。请勿将其视为匿名数据。
+
+| 路径 | 开关与依赖 | 数据边界 |
+| --- | --- | --- |
+| 本地解析 | 默认 `AIDE_PARSER_MODE=local` | 服务器识别同一行带标签的字段，无法确定的内容留给用户核对。支持文本、TXT、DOCX 和文字 PDF |
+| 本地 OCR | 加装 `requirements-medical-parser-ocr.txt` | 在服务器 CPU 识别图片、扫描页和混合 PDF。入口最大 10 MiB、PDF 最多 12 页、提取文本最多 40,000 字符 |
+| 外部解析 | `AIDE_PARSER_MODE=provider` 与 `requirements-provider.txt` | 用户确认目标服务与模型后，提取文本可能发送至该端点。修改模型或端点后旧确认不再适用 |
+| 对话工具 | `AIDE_ENABLE_AGENTS=true` 与 `requirements-assistant.txt` | 消息、相关对话历史和工具结果可能发送至模型。天气、新闻等工具可能另行访问外部来源 |
+
+使用个人空间的打印和下载按钮时，浏览器会再读一次当前账号的快照，逐项核对修订、日期、数值、来源和原文行号。读取失败时可重试，发现更正时请先复核。核对请求不上传清单或手写问题。检查只反映读取时的状态，不锁定后续修改。浏览器自带的页面打印、截图和已经保存的文件不受此检查约束。
+
+文档解析完成会持久化草稿和提取原文，确认后才计入档案。服务器不将上传二进制作为原件库长期留存。版本历史、备份和先前导出的文件可能仍有更正或删除前的内容。使用真实资料前，请制定明确的留存、清理和授权规则。
+
+### 启动独立的扩展环境
+
+在仓库根目录构建前端，然后进入 `backend/`。以下为 POSIX shell 例子，Windows 可用相应虚拟环境下的 `Scripts\python.exe`。为扩展环境指定全新的数据目录。
+
+```bash
+(cd ui && npm ci && npm run build)
+mkdir -p data/extended
+cd backend
+python3.11 -m venv .venv-extended
+. .venv-extended/bin/activate
+python -m pip install --only-binary=:all: --require-hashes -r requirements-core.lock
+python -m pip install -r requirements-medical-parser-ocr.txt
+python -m pip check
+export AIDE_STATIC_DIR="$PWD/../ui/dist"
+export DB_TYPE=sqlite SQLITE_PATH="$PWD/../data/extended/aide.sqlite"
+export NODE_ENV=development AIDE_PARSER_MODE=local AIDE_ENABLE_AGENTS=false
+python accounts.py create alex
+python -m uvicorn main:app --host 127.0.0.1 --port 8000 --workers 1 --no-access-log --no-proxy-headers
+```
+
+此例仅增加本地 OCR。如要继续扩展，请停止该进程，按需安装下列依赖，在**同一终端**设置相应变量后重新执行最后一行。使用受控的环境变量或本机私密配置，仓库中只保留[空白配置样例](../backend/env.example)。
+
+- **外部解析**　安装 `python -m pip install -r requirements-provider.txt`。明确设置 `MEDICAL_PARSER_API_KEY`、`MEDICAL_PARSER_BASE_URL`、`MEDICAL_PARSER_MODEL` 和 `AIDE_PARSER_MODE=provider`。未单独设置的解析参数可能沿用通用模型配置。只接受 HTTPS 或回环 HTTP 地址，禁止在 URL 中携带凭据。自建客户端需读取已登录的 `/api/capabilities`，向用户展示 `parserTarget`，确认后随解析请求传入 `X-Aide-Parser-Consent`，值为当前 `revision`。版本标记用于检测配置变化，不能代替用户身份验证。
+- **Agent**　安装 `python -m pip install -r requirements-assistant.txt`。明确设置 `OPENAI_API_KEY`、`OPENAI_API_BASE_URL`、`OPENAI_CHAT_MODEL` 和 `AIDE_ENABLE_AGENTS=true`。默认使用 `AIDE_MODEL_ADAPTER=openai`。`litellm` 为兼容适配器。安装后再运行 `python -m pip check`。不要给客户端注入服务端密钥。对话前检查页面显示的目标和工具权限。
+- **MCP**　默认在进程内加载，不需要额外端口。若要验证独立传输，在同一环境另开终端，从 `backend/` 执行 `python mcp-serve/mcp_server.py`。应用进程设置 `AIDE_EXTERNAL_MCP=true` 和 `AIDE_MCP_SERVER_URL=http://127.0.0.1:8002/mcp`。该工具服务仅用于受控本机连接。不要把端口发布到公网。个人读写工具直接绑定服务端会话身份。
+- **资料检索**　既有研究管线另需指定版本的资料和可选模型权重。启用聊天不会自动补齐或授权这些内容。资料可用性由[来源登记表](../medical-rag-data/registry/)和[准入检查](../backend/medical/data_registry.py)决定。
+
+## 常见故障
+
+| 现象 | 优先检查 |
+| --- | --- |
+| 登录后仍回到登录页 | 站点地址与 `AIDE_PUBLIC_ORIGIN` 要一致。生产 Cookie 只通过 HTTPS 使用。检查浏览器是否禁用了站点存储 |
+| 同一时间多人登录出现 429 | 查看代理是否合并了来源。当前登录预算按应用看到的来源计算，等待重试窗口并在网关分配限额 |
+| 旧资料或账号看不见 | 检查项目名、数据卷、`AIDE_DATA_DIR` 或 `SQLITE_PATH`。不要直接修改账号编号 |
+| 缺少 OCR、聊天入口 | 查看 `/api/capabilities` 和实际启动的 Python 环境。默认启动器会关闭模型功能 |
+| 资料没有出现在检索结果里 | 核对草稿是否已确认、日期和检索范围。超出快照范围的内容可在“我的记录”中查看 |
+| 健康探针返回 503 | 先查卷的读写权限、可用空间和数据库完整性。先保留现场，再向新目录恢复 |

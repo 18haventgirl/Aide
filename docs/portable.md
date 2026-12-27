@@ -24,4 +24,26 @@
 - 请先用虚构内容体验。数据库、备份和导出的复诊清单均为明文，请放在有访问控制的加密存储上。不要发送用过的整个解压目录，也不要把私人数据上传到代码仓库。
 - 备份不含可继续使用的登录会话。升级前先备份，在新目录解压运行包，通过 `--data-dir` 指向旧数据目录。切勿让两个进程同时使用同一数据库。
 - 切换电脑或移动解压位置时请在新目录重新安装，保留数据，不要搬运 `.venv-core`。该目录是与本机路径关联的 Python 环境。
-- 需要 OCR、可选模型、容器部署或恢复演练，请看[项目与部署手册](https://github.com/18haventgirl/Aide/tree/feature/aide-evidence-studio)。本地运行包不加载开发环境里的模型配置。
+- 需要 OCR、可选模型、容器部署或恢复演练，请看[项目与部署手册](https://github.com/18haventgirl/Aide/blob/feature/aide-evidence-studio/docs/deployment.md)。本地运行包不加载开发环境里的模型配置。
+
+## 恢复到新目录
+
+以下示例假设当前目录里已有本程序生成的可信备份 `saved.sqlite`，并且已完成首次安装。恢复只创建新文件。请先确认 `restored-data` 是新目录，且所在磁盘支持硬链接。Windows 的 PowerShell 命令如下。
+
+```powershell
+.\.venv-core\Scripts\python.exe backend\backup.py verify saved.sqlite
+New-Item -ItemType Directory -Path restored-data
+.\.venv-core\Scripts\python.exe backend\backup.py restore saved.sqlite restored-data\aide.sqlite
+.\start.bat serve --data-dir restored-data --port 8011
+```
+
+macOS 或 Linux 可执行以下命令。
+
+```bash
+.venv-core/bin/python backend/backup.py verify saved.sqlite
+mkdir restored-data
+.venv-core/bin/python backend/backup.py restore saved.sqlite restored-data/aide.sqlite
+python3.11 scripts/aide.py serve --data-dir restored-data --port 8011
+```
+
+打开 [恢复后的个人空间](http://127.0.0.1:8011/login)，用备份时的账号重新登录，检查最近的记录和原文定位。恢复也会还原当时的密码哈希，视情况重设密码。核对完成后再切换数据目录，保留原始数据和备份。

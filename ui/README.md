@@ -1,17 +1,30 @@
-# Aide 前端工作台
+# Aide 前端
 
-工作台包含聊天、病历解析和个人数据页面。以下命令在 `ui/` 目录执行，已验证的 Node.js 版本为 24.19.0。
+[项目入口](../README.md) · [部署](../docs/deployment.md) · [测试与评测](../docs/quality.md)
 
-| 命令 | 用途 |
+使用 Node.js 24.14+ 与 npm。以下命令在 `ui/` 目录执行。若只是体验产品，可直接打开 [Aide-demo.html](../demo/Aide-demo.html)，无需安装开发依赖。
+
+```bash
+npm ci
+npm run dev
+```
+
+开发服务器默认从 `http://localhost:3000` 启动。访问 `/demo` 可使用虚构档案。访问 `/workspace` 需要运行后端并创建账号。可在仓库根目录另开终端运行 `python3.11 scripts/aide.py` 或 Windows 的 `.\start.bat`。如更改后端端口，请将开发服务器环境变量 `AIDE_API_BASE_URL` 设为相应回环地址，例如 `http://127.0.0.1:8010`。浏览器经同源的 `/api` 和 `/ws` 代理访问服务，开发服务器只用于本地调试。
+
+| 命令 | 作用 |
 | --- | --- |
-| `npm ci` | 按锁文件安装依赖 |
-| `npm run dev` | 启动前端，访问终端输出的地址 |
-| `npm run check` | 检查代码规范、类型并运行前端回归测试 |
-| `npm run build` | 将生产版本及 PDF 预览资源构建到 `dist/` |
-| `npm run test:api` | 使用演示账号连接本机预览服务，需要先设置下述联调参数 |
+| `npm run check` | 检查 TypeScript、脚本规范和前端回归测试 |
+| `npm run eval:studio` | 对照 BM25 与混合检索，运行日期及数值断言 |
+| `npm run build` | 类型检查并产生 `dist/`，包含 PDF.js 本地资源 |
+| `npm run build:demo` | 从独立入口产生 `../output/Aide-demo.html` |
+| `npm run test:demo` | 在离线浏览器中验证文件、检索、导出、导入及重置 |
+| `npm run test:ws` | 只运行聊天连接、取消与重连等客户端回归 |
 
-前端通过同站点的 `/api` 和 `/ws` 访问后端。Windows 用户可从项目根目录运行 `启动Aide.ps1` 一起启动 API、MCP 和前端，详见[项目启动指南](../README.md)。
+完整联调从根目录的 `python scripts/smoke.py --browser` 或 `python scripts/smoke_agents.py --browser` 启动。脚本负责临时账号、SQLite、端口与清理。浏览器需已安装 Playwright Chromium 或显式设置 `AIDE_BROWSER_CHANNEL=chrome`。构建、OCR 样例、演示快照和可复制命令请见[评测手册](../docs/quality.md)。
 
-联调前请设置 `AIDE_SMOKE_BASE_URL`（本机前端地址）、`AIDE_SMOKE_USERNAME` 和 `AIDE_SMOKE_PASSWORD`。验证聊天连接时还需设置 `AIDE_SMOKE_WS=1`。未设置地址时，联调套件会显示跳过。命令示例和最近一次通过的场景见[前端验证记录](../docs/frontend-quality-validation-20261102.md)。
+## 代码入口
 
-手动试传 PDF 或图片时，可按[病历测试样例生成步骤](../docs/medical-record-parser.md#验证与边界)生成虚构文件，再从“病历解析”页面上传。例如，`matrix-20261009-scanned.pdf` 和 `matrix-20261009.png` 分别用于检查扫描 PDF 和图片的 OCR 及原件预览。
+- [`src/App.tsx`](src/App.tsx) 处理示例空间、登录恢复和个人空间路由。[`src/pages/Dashboard.tsx`](src/pages/Dashboard.tsx) 根据服务端能力按需加载解析、个人记录与聊天。
+- [`src/studio/`](src/studio/) 管理可引用字段、趋势、两次就诊对比和清单。检索通过 [Worker](src/studio/search.worker.ts) 执行。Worker 无法启动时使用同一实现回退到主线程，并在“检索过程”中显示执行环境。
+- [`src/standalone.tsx`](src/standalone.tsx) 是离线文件入口。[构建脚本](scripts/build-demo.mjs)检查依赖图、内联 Worker 和静态资源，并限制网页的网络能力。个人空间的 API 客户端与 PDF 解析依赖不能进入单文件演示。
+- [`src/services/apiService.ts`](src/services/apiService.ts) 与 [`src/lib/websocket.ts`](src/lib/websocket.ts) 使用服务端会话。浏览器不把访问令牌写入 localStorage，页面的账号标识只用于检查共享 Cookie 是否已切换。
