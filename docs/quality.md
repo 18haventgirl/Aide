@@ -10,9 +10,9 @@
 
 | 检查 | 可复现的结果 | 证据 |
 | --- | --- | --- |
-| 服务端 | Windows 扩展环境执行 359 项，353 项通过、6 项跳过。跳过项依赖未下载的历史来源资料 | [助理事务测试](../backend/tests/test_personal_workspace.py) · [配置检查](../backend/tests/test_assistant_profile.py) · [本机密钥测试](../backend/tests/test_windows_key.py) |
-| 客户端 | 63 项通过，含客户端和个人助理 39 项、健康记录 6 项、档案工作区 18 项。ESLint 零警告，TypeScript 通过 | [助理逻辑](../ui/tests/assistant.test.mjs) · [前端回归](../ui/tests/frontend-regression.test.mjs) |
-| 浏览器 | 320 至 1440 px 多档宽度。核心流程 9 个状态、个人助理 17 个状态接受 axe 所选规则检查 | [核心](../ui/e2e/studio.mjs) · [个人助理](../ui/e2e/personal-agent.mjs) |
+| 服务端 | Windows 扩展环境执行 377 项，371 项通过、6 项跳过。跳过项依赖未下载的历史来源资料 | [助理事务测试](../backend/tests/test_personal_workspace.py) · [配置检查](../backend/tests/test_assistant_profile.py) · [本机密钥测试](../backend/tests/test_windows_key.py) |
+| 客户端 | 66 项通过，含客户端和个人助理 42 项、健康记录 6 项、档案工作区 18 项。ESLint 零警告，TypeScript 通过 | [助理逻辑](../ui/tests/assistant.test.mjs) · [前端回归](../ui/tests/frontend-regression.test.mjs) |
+| 浏览器 | 320 至 1440 px 多档宽度。核心流程 9 个状态、个人助理 25 个状态接受 axe 所选规则检查 | [核心](../ui/e2e/studio.mjs) · [个人助理](../ui/e2e/personal-agent.mjs) |
 | 真实模型 | 两轮完整流程均成功，另有一轮在计划阶段被拒。成功轮次每轮发出 3 次请求。核对到 3 条待办、其中 1 条完成、1 篇笔记。重复批准不会创建副本 | [限额测试](../scripts/smoke_live_chat.py) |
 | 恢复 | 在新目录安装运行包，写入记忆、计划、待办、笔记和健康记录。备份恢复到另一文件，原会话失效 | [运行包](../scripts/smoke_release.py) · [独立数据卷与 HTTPS](../scripts/smoke_recovery.py) |
 | 发布流水线 | [五项工作流](https://github.com/18haventgirl/Aide/actions/runs/52071210252)验证初版 3.0，包含 Windows 双启动器、OCR 和多种 MCP 传输 | [当前分支所有运行](https://github.com/18haventgirl/Aide/actions/workflows/verify.yml?query=branch%3Afeature%2Faide-personal-agent) |
@@ -55,6 +55,27 @@ python scripts/smoke_live_chat.py --live --personal --endpoint https://gateway.e
 | 细化提示和错误分类后 | 28.36 秒 | 23.55 秒 | 11.39 秒 | 从 Windows 加密存储读取密钥，完整流程通过 |
 
 失败轮次没有记录网关返回的原文，当时未区分响应不完整和步骤校验失败，无法断定具体原因。一次单独的计划复测也生成了 3 步。当前自检只允许输出预定义错误类别，例如 `plan_json`、`plan_shape`、`plan_duration` 和 `provider_stream`，不输出用户输入或模型正文。不会自动重试计费请求。
+
+### 个人记录工具验证
+
+使用临时数据库和合成账号。默认的 `python scripts/smoke_agents.py` 在回环地址启动测试上游，覆盖真实 SDK、WebSocket、持久化和回执，不需要外部模型。加 `--browser` 后再核对快捷输入、手机筛选、草稿恢复和刷新后的确认结果。加 `--external` 可检查独立 MCP 传输。
+
+下列自检**单独消耗模型额度**。先用本机指令写入笔记和带北京时间的待办，再搜索随机代号，断言三个操作没有请求模型。随后只允许一次真实模型请求整理合成文案。检查草稿未写入，再重复提交同一条保存请求，检查两份结果指向同一行。
+
+```bash
+python scripts/smoke_live_chat.py --live --records --endpoint https://gateway.example/v1 --model tool-model --text-model text-model --ask-key
+```
+
+| 复现场景 | 验证方法和观察 |
+| --- | --- |
+| 快捷路径 | 一次本机 WebSocket 抽测中，笔记、待办、查询分别耗时约 60、30、30 毫秒。时间来自单轮隔离测试，包含数据库读写，不代表生产延迟 |
+| 网关与工具 | 原生通道实测遇到 429 和 5xx。模型也曾给出 HTTP 200 但未调用工具，数据库中没有新增记录。服务端发送保存回执前必须看到写入结果 |
+| 结构化工具协议 | 对支持流式文本的测试网关开启 `--tool-protocol structured` 后，单次提取笔记核对到一个 SDK 调用和一条真实记录。另一次完整对话抽测通过重连、停止、重新发送与保存检查，已完成的请求各约 13 至 29 秒。此模式会缓存决定直至校验完成 |
+| 写入后故障 | 回环测试注入工具写入后的 503。数据库仍能读出该条笔记，消息提供可核对的回执。提交前失败不产生成功回执。再次打开已确认草稿时显示原记录链接 |
+| 隔离与重试 | [账号与并发测试](../backend/tests/test_record_tools.py)覆盖重复请求、同一编号不同内容、删除后回查、跨账号访问、回滚、时区边界和过期状态。按请求标识去重，用户主动发送两次独立指令仍是两次操作 |
+| 历史和写入范围 | [会话与工具测试](../backend/tests/test_chat_limits.py)覆盖重开会话时跳过快捷操作的原文和回执、拒绝在查询时写入、拒绝用模型猜测的编号修改已有记录 |
+| 完成日期和到期日 | 在闰年 2 月 29 日 23:59:59 提前完成一条待办。跨过北京时间零点后，在「昨天完成」能找到，同一条不会混入「今天完成」或「今天到期」 |
+| 不可信的模型输出 | [协议测试](../backend/tests/test_structured_tools.py)拒绝截断或有歧义的输出、未知函数、未获允许的参数以及模型传入的账号标识。纯对话没有工具和交接 |
 
 ## 健康档案回归
 
@@ -193,6 +214,6 @@ python scripts/smoke_live_chat.py --live --endpoint https://gateway.example/v1 -
 python scripts/smoke_live_chat.py --live --browser --endpoint https://gateway.example/v1 --model your-model --ask-key
 ```
 
-两项测试各自创建临时数据库和虚构账号。第一项始终检查工具助手，最多发出 10 次模型请求，验证 WebSocket 流与最终文本一致、断线重连后能记住代号、停止后再发消息、工具交接、仅保存一条虚构笔记和退出失效。第二项最多发出 2 次模型请求，验证桌面登录、真实对话、390 像素视口刷新后只有一条相同回复和退出。可为第二条命令追加 `--text-model your-text-model` 来检查纯对话。浏览器子进程不接收模型密钥。请求次数上限不能保证固定费用。
+两项测试各自创建临时数据库和虚构账号。第一项始终检查工具助手，最多发出 10 次模型请求，验证 WebSocket 流与最终文本一致、断线重连后能记住代号、停止后再发消息、定向调用笔记工具、仅保存一条虚构笔记和退出失效。第二项最多发出 2 次模型请求，验证桌面登录、真实对话、390 像素视口刷新后只有一条相同回复和退出。可为第二条命令追加 `--text-model your-text-model` 来检查纯对话。浏览器子进程不接收模型密钥。请求次数上限不能保证固定费用。
 
 检查返回状态、首段响应时间和失败阶段。若出现 429、5xx 或超时，先对照测试上游结果，再检查所选模型的可用性和额度。真实模型可能不遵循检查指令，网关也可能间歇失败。一次成功只能说明当次路径可用，不能推断长期可用率、模型准确性或临床有效性。

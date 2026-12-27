@@ -73,7 +73,7 @@ docker compose -f compose.yaml -f compose.production.yaml exec aide python accou
 
 [网关配置](../compose.gateway.yaml)在同一个服务上选择 [Dockerfile](../Dockerfile) 中的 `gateway` 构建目标。面向 Linux amd64，使用带哈希的[独立依赖锁](../backend/requirements-gateway.lock)，包含文本对话、OpenAI 兼容的工具调用和进程内 MCP。使用本地规则解析文档，不带 OCR、向量库或本地推理框架。涉及额外知识库的问题不能据此获得检索证据。默认的 `docker compose up` 仍然运行核心版。
 
-1. 先完成上面的域名、HTTPS 反向代理和备份配置。使用支持流式 Chat Completions 的网关。工具模型还需支持函数调用。生产模式下网关基址必须为 HTTPS，包含 API 路径，不能包含账号、查询参数或片段。
+1. 先完成上面的域名、HTTPS 反向代理和备份配置。使用支持流式 Chat Completions 的网关。默认工具模型需要支持函数调用。对可稳定生成 JSON 的文本模型，也可显式配置 `AIDE_TOOL_PROTOCOL=structured`。生产模式下网关基址必须为 HTTPS，包含 API 路径，不能包含账号、查询参数或片段。
 2. 让服务器上的凭据管理工具把网关密钥写到仓库外的文件中，例如 `/etc/aide/model.key`。文件仅含一行非空 ASCII 密钥，不含变量名、引号或空格。容器内的 UID 10001 需要能读取它。常规 Linux Docker 可用仅该 UID 可读的 `0400` 文件，启用用户映射时请按实际映射授权。不要把密钥值写进 Compose、命令行、镜像、版本库或构建变量。
 3. 在仓库根目录运行下面的 Bash 示例。替换示例域名、模型标识与文件路径。项目名称和卷名保持不变。切换已有部署前先做备份，再用同一个项目替换当前服务。已建账号可跳过最后一行。
 
@@ -82,6 +82,7 @@ export AIDE_PUBLIC_ORIGIN=https://aide.example.com
 export AIDE_IMAGE_TAG="$(git rev-parse --short=12 HEAD)"
 export AIDE_GATEWAY_URL=https://gateway.example/v1
 export AIDE_TOOL_MODEL=your-tool-model
+export AIDE_TOOL_PROTOCOL=native
 export AIDE_TEXT_MODEL=your-text-model
 export AIDE_GATEWAY_KEY_FILE=/etc/aide/model.key
 
@@ -160,6 +161,7 @@ curl -fsS http://127.0.0.1:8011/api/health
 | 长期记忆与规划 | 核心版内置 | 保存到当前账号。关键词匹配和时间偏好提取在浏览器内完成。快速拆分、预览、写入和本地日历文件不调用模型 |
 | 纯对话 | `--text-model` 与 `requirements-assistant.txt` | 当前消息、部分历史和本轮选用的记忆原文发往配置的模型，不提供工具 |
 | AI 拆解和笔记初稿 | `AIDE_ENABLE_AGENTS=true` 与 `requirements-assistant.txt` | 同一网关。优先使用纯对话模型，未配置时使用默认模型。发送目标和选用的记忆。拆解时提供每日分钟数，起草笔记时提供当前步骤。没有工具调用，写入需另行确认 |
+| 快捷记录 | 登录后的 `/api/assistant` 记录接口 | 只读写当前账号的笔记和待办。直接识别的指令在聊天历史中可见，后续模型对话会跳过这些轮次。点击「AI 整理」才将编辑框里的标题和正文作为独立起草请求提交给模型 |
 | 对话工具 | `AIDE_ENABLE_AGENTS=true` 与 `requirements-assistant.txt` | 消息、相关对话历史和工具结果可能发送至模型。天气、新闻等工具可能另行访问外部来源 |
 
 使用个人空间的打印和下载按钮时，浏览器会再读一次当前账号的快照，逐项核对修订、日期、数值、来源和原文行号。读取失败时可重试，发现更正时请先复核。核对请求不上传清单或手写问题。检查只反映读取时的状态，不锁定后续修改。浏览器自带的页面打印、截图和已经保存的文件不受此检查约束。
@@ -180,11 +182,17 @@ py -3.11 -m venv .venv-assistant
 
 将示例地址和模型替换为自己账户中可用的值。命令先显示目标站点和模型，再提示隐藏输入 API 密钥。也可将 `OPENAI_API_BASE_URL`、`OPENAI_CHAT_MODEL` 和 `OPENAI_API_KEY` 注入服务进程，直接执行 `python scripts/assistant.py`。启动器不自动加载 `.env`，不接受在 URL 中放入凭据。重新启动只需执行最后一条启动命令。更新源码后可在 `ui/` 下执行 `npm ci` 和 `npm run build` 重建页面。
 
+使用 `--tool-protocol native`（默认）时，网关处理原生函数调用。若兼容网关能稳定生成 JSON 但无法执行原生函数调用，可在上面的命令追加 `--tool-protocol structured`，或给 OpenAI 兼容适配器设置 `AIDE_TOOL_PROTOCOL=structured`。可以将两个模型名都设成同一个已经验证的模型。此模式会把当前可用工具的说明与参数结构加入请求，等待完整的单个 JSON 决定，再由服务端核对工具、参数及账号。一次请求只接受一个决定，连续操作可产生多次模型请求。普通文本对话仍可逐段显示。系统不会自动更换网关、切换协议或重试扣费请求。
+
 以上命令通过 `--text-model your-text-model` 将纯对话和工具操作分开。也可设置 `AIDE_TEXT_CHAT_MODEL`。它和工具模型共用同一个网关与密钥，仅支持默认的 OpenAI 兼容适配器。两种模型都由服务端配置，浏览器只选择模式。
 
 - 同时配置两者时，打开或刷新页面后默认「纯对话」。此模式没有工具或任务交接，也不把账号资料放入模型提示。
 - 需要操作笔记、待办等功能时，选择「工具助手」再发送。此模式可以直接执行获准的写入，使用前请确认已选择正确的网关。既不传 `--text-model` 也不设置 `AIDE_TEXT_CHAT_MODEL` 时保持单一工具模式。
 - 切换不会立即发出请求，也不会自动重试。下一次发送时所选模型会看到当前消息和同一会话内的相关已完成问答。需要隔离话题时请先新建会话。网关收到内容后的处理和保留由服务方决定。
+
+「记笔记」「加待办」「查记录」及对应的 `/note`、`/todo`、`/find` 命令通过登录会话直接访问记录。明确的中文单项指令也可以直接执行。输入含糊、需要整理或未收到写入回执时，请先核对草稿或查找已有记录。让模型修改现有记录或完成独立待办时，本轮消息须明确写出对应编号。更方便的方式是在「查记录」中点开具体的待办，再点「标为完成」。计划内的步骤需回到行动计划处理。只有直接操作的轮次会从后续模型历史中排除，其他自由对话和工具结果仍可能发给模型。升级时先备份数据库，同时更新服务端与页面。启动过程新增 `assistant_captures` 表，已有记录无需迁移。
+
+当前完成时间和截止时间均按北京时间判断。旧版由数据库生成的完成时间可能按数据库时区记录，升级不会猜测或改写历史时间。
 
 访问 [本机登录页](http://127.0.0.1:8010/login)，用刚才设置的账号登录，打开「智能对话」。窄屏可从底部导航进入。首次可以用虚构的代号验证一次问答、刷新后追问，再尝试把一句话保存成笔记。按 Ctrl+C 停止服务。数据默认保存在 `data/assistant/`，备份、重置密码或更改目录时应指定同一个 `--data-dir`。请勿将身份信息或真实病历用于联调。
 

@@ -38,6 +38,31 @@ Aide 记下你愿意保留的偏好，把目标排进真实可用的时段。先
 
 </details>
 
+## 在对话里办一件小事
+
+[接入模型](docs/deployment.md#单独运行智能对话)后，登录并打开「智能对话 → 工具助手」。可以先在虚构账号上按顺序试这四句话。
+
+| 发送 | 可以核对的结果 |
+| --- | --- |
+| `保存笔记：周会要演示新版本` | 点回执中的「查看记录」，检查保存的标题和正文 |
+| `创建待办：明天下午三点彩排，优先级高` | 待办显示次日 15:00，按北京时间处理 |
+| `明天有哪些未完成的待办？` | 看到匹配的标题，点开详情，把刚才的「彩排」标为完成 |
+| `我今天完成了哪些待办？` | 查看今天做完的事项，包括提前完成的「彩排」。可切换到昨天，或改按到期日筛选 |
+
+也可以点击输入框上的三个按钮，或输入 `/笔记`、`/待办`、`/查找`。快捷工具直接访问账号内的数据，模型限流时仍可用。想整理一段长文时，可以在编辑框点「AI 整理」，核对或恢复原文，再决定是否保存。工具模式的其他请求可能把上下文和工具结果发给配置的网关。
+
+![对话里核对笔记和待办，查询卡片显示最近的匹配项。截图使用测试模型与虚构数据。](docs/assets/assistant/tool-chat.png)
+
+<details>
+<summary>手机上的日期、优先级和记录检索</summary>
+
+<p>
+  <img alt="在添加待办前核对北京时间" src="docs/assets/assistant/quick-todo-mobile.png" width="35%">
+  <img alt="在手机上检查笔记与关联的待办" src="docs/assets/assistant/find-mobile.png" width="35%">
+</p>
+
+</details>
+
 ## 一次行动怎样落地
 
 ```mermaid
@@ -60,6 +85,7 @@ flowchart LR
 | --- | --- | --- |
 | 跨会话记忆 | 客户端按中文片段和置顶状态给出候选。服务端按登录身份校验每条引用的版本，最多 4 条 | 停用后，从另一个旧页面提交引用会被拒绝。只用时段不会发送记忆原文 |
 | 计划执行 | 限定模型只提议结构化步骤。服务端按日期、时间预算、工作日和已有待办计算时间表 | 预览不写库。确认时再次排程并核对摘要，冲突后必须重新预览 |
+| 对话工具 | 明确的单项指令走账号内工具。原生函数调用和经过校验的 JSON 工具选择可按部署配置 | 笔记或待办与回执在同一事务中写入。模型返回 200 却没有写入时保留核对入口 |
 | 操作可追溯 | 计划标识、版本及任务状态校验配合 SQLite 写事务 | 重复确认不产生副本。保存笔记与完成步骤同时提交。仅未变动的整批待办可撤回 |
 | 主动建议 | 按过期、正在进行、今天和下一时段排序。打开、回到应用、操作后及前台定期刷新 | 可暂停某计划当天的建议。关闭页面后不发送系统通知，日程使用北京时间 |
 | 带到手机日历 | 从已确认的计划预览并下载未来步骤的 `.ics` 文件，可选提前 10 分钟提醒 | 默认隐藏步骤名称，不含记忆或笔记。需手动导入，后续调整不会自动同步 |
@@ -174,6 +200,7 @@ flowchart LR
 | --- | --- |
 | 记忆、主动建议与排程 | [前端领域逻辑](ui/src/assistant/domain.ts) · [时间窗分配](backend/service/services/assistant_schedule.py) |
 | 从模型草稿到批准执行 | [输出约束](backend/service/services/assistant_generation.py) · [应用内事务](backend/service/services/assistant_service.py) · [路由](backend/api/assistant_api.py) |
+| 工具与回执 | [指令识别](backend/service/services/record_commands.py) · [账号内操作](backend/service/services/record_tools.py) · [结构化工具协议](backend/agent/structured_tools.py) · [聊天回执](backend/api/websocket_api.py) |
 | 回归与真实模型测试 | [并发与数据归属](backend/tests/test_personal_workspace.py) · [浏览器全流程](ui/e2e/personal-agent.mjs) · [限额抽测](scripts/smoke_live_chat.py) |
 | 导入、文档核对和字段来源 | [解析模块](backend/medical_parser/) · [档案投影](backend/service/services/evidence_service.py) |
 | 时间范围、数值过滤和重排 | [日期](ui/src/studio/query.ts) · [测量](ui/src/studio/measurement.ts) · [检索](ui/src/studio/search.ts) |
