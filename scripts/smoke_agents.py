@@ -34,9 +34,9 @@ blocked = asyncio.Event()
 
 
 @asynccontextmanager
-async def serving(app):
+async def serving(app, port=0):
     with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
+        sock.bind(("127.0.0.1", port))
         server = uvicorn.Server(uvicorn.Config(app, log_level="warning", access_log=False, ws="websockets-sansio"))
         task = asyncio.create_task(server.serve(sockets=[sock]))
         try:
@@ -54,6 +54,9 @@ async def serving(app):
 
 @provider.post("/v1/chat/completions")
 async def completion(request: Request):
+    if getattr(provider.state, "image_probe", False):
+        if request.headers.get("Authorization") != "Bearer isolated-container-fixture":
+            return JSONResponse({"error": "invalid synthetic mount"}, status_code=401)
     payload = await request.json()
     tools = [tool["function"]["name"] for tool in payload.get("tools", [])]
     assert "fixture-owner" not in str(payload["messages"]), "Identity leaked to provider"
@@ -317,10 +320,71 @@ async def run(tmp: Path, external: bool, browser: bool):
             await check()
 
 
+async def check_gateway(base, port):
+    """Verify a running instance, not a new app imported into the test process."""
+    from core.auth_core.auth import AuthService
+    from core.database_core import DatabaseClient
+
+    db = DatabaseClient()
+    if not db.initialize():
+        raise RuntimeError("The temporary gateway database is unavailable")
+    provider.state.image_probe = True
+    try:
+        auth = AuthService(db)
+        async with serving(provider, port):
+            await exercise(base, auth)
+            user, password = "draft-owner", secrets.token_urlsafe()
+            auth.create_account(user, password)
+            async with httpx.AsyncClient(base_url=base, trust_env=False, timeout=30) as client:
+                login = await client.post("/api/auth/login", json={"username": user, "password": password})
+                login.raise_for_status()
+                headers = {"Authorization": "Bearer " + login.json()["data"]["access_token"]}
+                caps = (await client.get("/api/capabilities", headers=headers)).json()
+                assert caps["chatTarget"]["model"] == "fixture-tools"
+                assert "isolated-container-fixture" not in str(caps)
+                payload = {"goal": "准备项目分享", "purpose": "plan", "minutes": 45,
+                           "target_revision": caps["textChatTarget"]["revision"]}
+                saved = await client.post("/api/assistant/memories", headers=headers, json={
+                    "category": "preference", "body": "我喜欢先给出分享提纲。", "version": 0,
+                    "enabled": True, "pinned": False, "source": "manual",
+                })
+                saved.raise_for_status()
+                refs = [{k: saved.json()[k] for k in ("key", "version")}]
+                result = await client.post("/api/assistant/compose", headers=headers,
+                                           json={**payload, "memories": refs})
+                result.raise_for_status()
+                assert len(result.json()["steps"]) == 3
+                state = (await client.get("/api/assistant", headers=headers)).json()
+                assert not state["plans"] and not state["standalone"]
+                assert (await client.post("/api/auth/logout", headers=headers)).status_code == 200
+                print("PASS  Mounted gateway key, Model SDK, owner-scoped tools and approval-free draft isolation.")
+    finally:
+        db.close()
+
+
+async def image_probe():
+    """For the disposable gateway image job only. No personal data or paid provider."""
+    from importlib.util import find_spec
+    port = 19101
+    if (os.getenv("OPENAI_API_BASE_URL") != f"http://127.0.0.1:{port}/v1"
+            or os.getenv("NODE_ENV") != "development" or os.getenv("OPENAI_API_KEY")
+            or os.getenv("OPENAI_CHAT_MODEL") != "fixture-tools"
+            or os.getenv("AIDE_TEXT_CHAT_MODEL") != "fixture-text"
+            or Path("/run/secrets/aide_model_key").read_bytes().strip() != b"isolated-container-fixture"):
+        raise RuntimeError("Only run the gateway check on a disposable image fixture.")
+    assert os.getuid() == 10001
+    assert all(find_spec(name) is None for name in ("torch", "transformers", "chromadb", "litellm"))
+    await check_gateway("http://127.0.0.1:8000", port)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--external", action="store_true", help="Test HTTP instead of the in-process MCP transport")
     parser.add_argument("--browser", action="store_true", help="Check the production UI against the loopback provider")
+    parser.add_argument("--gateway-image", action="store_true", help="Only for the isolated Compose fixture")
     options = parser.parse_args()
+    if options.gateway_image:
+        asyncio.run(image_probe())
+        sys.exit(0)
     with tempfile.TemporaryDirectory(prefix="aide-transport-") as directory:
         asyncio.run(run(Path(directory), options.external, options.browser))
