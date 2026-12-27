@@ -8,7 +8,7 @@ import os
 import re
 from typing import Literal
 
-from pydantic import Field, ValidationError
+from pydantic import Field, ValidationError, model_validator
 
 from core.model_target import model_target, text_chat_target
 from core.runtime import agents_enabled
@@ -17,13 +17,27 @@ from service.services.assistant_schedule import (
 )
 
 
+class RecordDraft(Input):
+    title: str = Field(min_length=1, max_length=200)
+    body: str = Field(min_length=1, max_length=10000)
+
+
 class Compose(Input):
-    purpose: Literal["plan", "note"]
-    goal: str = Field(min_length=1, max_length=800)
+    purpose: Literal["plan", "note", "capture-note", "capture-todo"]
+    goal: str = Field(min_length=1, max_length=10000)
     minutes: int = Field(default=60, ge=15, le=240, strict=True)
     step: StepInput | None = None
     memories: list[MemoryRef] = Field(default_factory=list, max_length=4)
     target_revision: Stamp
+
+    @model_validator(mode="after")
+    def check_scope(self):
+        if self.purpose.startswith("capture-"):
+            if self.memories or self.step is not None:
+                raise ValueError("Record drafts accept only the supplied text")
+        elif len(self.goal) > 800:
+            raise ValueError("Goal is too long")
+        return self
 
 
 def with_memory(history, memories):
@@ -60,6 +74,15 @@ def _messages(request: Compose, memories):
             '日期和排程交由客户端确认。输出前检查 JSON 语法、时长上限和字段名。'
             '不要输出其他字段、解释、Markdown 或代码块。'
         )
+    elif request.purpose.startswith("capture-"):
+        style = "将内容整理为一条笔记，按要点分段，保留原意。" if request.purpose == "capture-note" else (
+            "整理为一条待办，用动词开头的短标题，正文保留要求、时间和验收条件。")
+        system = (
+            '你是记录整理助理。' + style +
+            '只输出一个 JSON 对象 {"title":"短标题","body":"整理后的正文"}。'
+            '保留原文中的专有名词、数字、日期与编号，不编造缺失的事实。'
+            '不要添加字段、解释或代码块。正文的换行使用 JSON 转义。'
+        )
     else:
         if not request.step:
             raise AssistantProblem("请选择要起草的计划步骤。", 422)
@@ -95,7 +118,12 @@ def parse_draft(request: Compose, text: str):
     try:
         fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.S | re.I)
         obj = json.loads(fenced.group(1) if fenced else text, object_pairs_hook=_unique_fields)
+        if request.purpose.startswith("capture-"):
+            return RecordDraft.model_validate(obj).model_dump()
     except (ValueError, RecursionError):
+        if request.purpose.startswith("capture-"):
+            raise AssistantProblem("整理结果格式不完整。原文已保留，可以直接编辑。", 502,
+                                   code="record_shape") from None
         raise AssistantProblem("模型没有返回完整、明确的计划。可以快速拆分或手动编辑。", 502,
                                code="plan_json") from None
     try:
@@ -114,7 +142,7 @@ async def _stream_text(response):
     if response.status_code != 200:
         if response.status_code == 429:
             raise AssistantProblem("模型请求过于频繁，请稍后再试。", 429, code="provider_limit")
-        raise AssistantProblem("模型暂未响应，草稿还在。可以改用快速拆分或手动编辑。", 502, code="provider_status")
+        raise AssistantProblem("模型暂未响应，草稿还在。可以稍后重试或手动编辑。", 502, code="provider_status")
     raw = bytearray()
     async for chunk in response.aiter_bytes():
         raw.extend(chunk)

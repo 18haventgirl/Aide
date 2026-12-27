@@ -235,8 +235,11 @@ class TodoService:
                 
                 if todo:
                     # Prevent a later SQLite row with a recycled id from reattaching.
-                    from service.models.assistant import PlanStep
+                    from service.models.assistant import PlanStep, RecordCapture
                     session.query(PlanStep).filter_by(todo_id=todo.id).update({"todo_id": None})
+                    session.query(RecordCapture).filter_by(
+                        kind="todo", user_id=todo.user_id, record_id=todo.id,
+                    ).update({"record_id": None})
                     session.delete(todo)
                     session.commit()
                     return True

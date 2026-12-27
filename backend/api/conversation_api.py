@@ -18,6 +18,8 @@ from service.service_manager import service_manager
 # 导入服务类
 from service.services.conversation_service import ConversationService
 from service.services.chat_message_service import ChatMessageService
+from service.services.assistant_service import AssistantService
+from service.services.record_tools import attach_review_receipts
 
 # 配置日志
 logger = logging.getLogger(__name__)
@@ -219,7 +221,10 @@ async def get_conversation_messages(
                 "updated_at": msg.updated_at.isoformat() if msg.updated_at is not None else None
             }
             messages_data.append(message_data)
-        
+        if any("record_action" in (item.get("extra_data") or "") for item in messages_data):
+            workspace = service_manager.get_service("personal_workspace", AssistantService)
+            attach_review_receipts(workspace, int(current_user["user_id"]), messages_data)
+
         # 获取会话信息
         conversation_info = {
             "id": conversation.id,

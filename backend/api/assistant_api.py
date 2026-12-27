@@ -13,6 +13,7 @@ from service.services.assistant_schedule import (
     SavePlan, Stamp, Version,
 )
 from service.services.assistant_service import AssistantService
+from service.services.record_tools import Capture, RecordQuery, capture, search_records, view_capture
 
 assistant_router = APIRouter(prefix="/assistant", tags=["个人助理"])
 _generating: set[int] = set()
@@ -25,6 +26,21 @@ def service() -> AssistantService:
 @assistant_router.get("")
 def home(user=CurrentUser):
     return service().workspace(int(user["user_id"]))
+
+
+@assistant_router.put("/captures/{key}")
+def capture_record(key: Key, payload: Capture, user=CurrentUser):
+    return capture(service(), int(user["user_id"]), key, payload)
+
+
+@assistant_router.get("/captures/{key}")
+def read_capture(key: Key, user=CurrentUser):
+    return view_capture(service(), int(user["user_id"]), key)
+
+
+@assistant_router.post("/records/search")
+def find_records(payload: RecordQuery, user=CurrentUser):
+    return search_records(service(), int(user["user_id"]), payload)
 
 
 @assistant_router.post("/memories")

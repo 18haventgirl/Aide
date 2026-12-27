@@ -69,3 +69,17 @@ class PlanEvent(BaseModel):
     at = Column(DateTime, nullable=False)
     version = Column(Integer, nullable=False)
     __table_args__ = (UniqueConstraint("plan_id", "version"),)
+
+
+class RecordCapture(BaseModel):
+    """Only references and a digest. Never keep a second copy of the record body."""
+    __tablename__ = "assistant_captures"
+    user_id = Column(Integer, nullable=False)
+    key = Column(String(32), nullable=False)
+    kind = Column(String(8), nullable=False)
+    record_id = Column(Integer)
+    fingerprint = Column(String(64), nullable=False)
+    __table_args__ = (
+        UniqueConstraint("user_id", "key"),
+        Index("ix_capture_resource", "kind", "record_id", "user_id"),
+    )
