@@ -1,0 +1,16 @@
+# Opt-in overlay. Does not read a developer's OPENAI_API_KEY or any Windows credential.
+services:
+  aide:
+    build:
+      context: .
+      target: gateway
+    image: aide-gateway:${AIDE_IMAGE_TAG:-3.0.0}
+    environment:
+      OPENAI_API_BASE_URL: "${AIDE_GATEWAY_URL:?Set the exact HTTPS gateway API base URL}"
+      OPENAI_CHAT_MODEL: "${AIDE_TOOL_MODEL:?Set the tool-capable model}"
+      AIDE_TEXT_CHAT_MODEL: "${AIDE_TEXT_MODEL:?Set the text-only model}"
+    secrets:
+      - aide_model_key
+secrets:
+  aide_model_key:
+    file: "${AIDE_GATEWAY_KEY_FILE:?Set the path of a private single-line API key file outside the repository}"

@@ -1,4 +1,4 @@
-# A release image contains only the core server and build inputs. Keep the
+# The two targets share a build context with an explicit allowlist. Keep the
 # local DB, environment, user documents, corpora and virtualenvs off the daemon.
 **
 !ui/
@@ -25,6 +25,39 @@
 !backend/service/**/*.py
 !backend/medical_parser/
 !backend/medical_parser/**/*.py
+!backend/requirements-gateway.lock
+!backend/agent/
+!backend/agent/agent_session.py
+!backend/agent/health_tools.py
+!backend/agent/inprocess_mcp.py
+!backend/agent/mcp_connection.py
+!backend/agent/personal_assistant_manager.py
+!backend/agent/personal_tools.py
+!backend/mcp-serve/
+!backend/mcp-serve/__init__.py
+!backend/mcp-serve/mcp_server.py
+!backend/mcp-serve/medical_tools.py
+!backend/mcp-serve/news_tools.py
+!backend/mcp-serve/recipe_tools.py
+!backend/mcp-serve/weather_tools.py
+!backend/remote_api/
+!backend/remote_api/**/*.py
+!backend/medical/
+!backend/medical/__init__.py
+!backend/medical/bge_embedding.py
+!backend/medical/bge_reranker.py
+!backend/medical/chat.py
+!backend/medical/chunking.py
+!backend/medical/evidence_contract.py
+!backend/medical/grounding.py
+!backend/medical/knowledge_base.py
+!backend/medical/local_embedding.py
+!backend/medical/runtime.py
+!backend/medical/schema.py
+!backend/medical/source_provenance.py
+!backend/medical/token_budget.py
+!deploy/
+!deploy/gateway_entry.py
 **/.env*
 **/__pycache__/
 **/*.db
