@@ -63,9 +63,20 @@ jobs:
         working-directory: backend
         run: |
           SQLITE_PATH="$RUNNER_TEMP/test.sqlite" CHROMA_PERSIST_DIR="$RUNNER_TEMP/vectors" python -m unittest discover -s tests -p 'test_*.py' -v
-      - name: Exercise SDK streaming, cancellation, handoffs and tool calls on loopback
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Prepare browser for the extended stack
+        working-directory: ui
         run: |
-          python scripts/smoke_agents.py
+          npm ci --no-audit --no-fund
+          npm run build:prod
+          npx --no-install playwright install --with-deps --only-shell chromium
+      - name: Exercise provider consent, SDK streaming, cancellation and handoffs on loopback
+        run: |
+          python scripts/smoke_agents.py --browser
           python scripts/smoke_agents.py --external
 
   browser:

@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import secrets
 import socket
+import subprocess
 import sys
 import tempfile
 import time
@@ -60,8 +61,14 @@ async def completion(request: Request):
     requests.append(payload["messages"])
     meta = {"model": payload["model"], "created": int(time.time()), "id": "chatcmpl-fixture"}
     if not payload.get("stream"):
+        assert payload["model"] == "fixture-parser"
+        assert "仅为联调的虚构示例。" in str(payload["messages"][-1])
+        content = json.dumps({"document_type": "outpatient", "fields": {
+            "chief_complaint": {"value": "仅为联调的虚构示例。", "line_ids": ["p1-l2"]},
+            "visit_date": {"value": "2026-10-09", "line_ids": ["p1-l3"]},
+        }}, ensure_ascii=False)
         return {**meta, "object": "chat.completion", "choices": [{"index": 0, "finish_reason": "stop",
-                "message": {"role": "assistant", "content": "测试会话"}}]}
+                "message": {"role": "assistant", "content": content}}]}
 
     def chunk(delta, finish=None):
         choice = {"index": 0, "delta": delta, "finish_reason": finish}
@@ -177,11 +184,22 @@ async def exercise(base, auth_service):
     print("PASS  Agent stream, persisted history, cancellation and session revocation.")
 
 
-async def run(tmp: Path, external: bool):
+async def browser_check(base, auth_service):
+    username, password = "browser-fixture", secrets.token_urlsafe()
+    auth_service.create_account(username, password)
+    env = {**os.environ, "AIDE_SMOKE_USERNAME": username, "AIDE_SMOKE_PASSWORD": password,
+           "AIDE_SMOKE_BASE_URL": base}
+    await asyncio.to_thread(subprocess.run, ["node", "e2e/assistant.mjs"], cwd=ROOT / "ui", env=env,
+                            check=True, timeout=120)
+
+
+async def run(tmp: Path, external: bool, browser: bool):
     async with serving(provider) as mock:
         os.environ.update(PYTHON_DOTENV_DISABLED="1", NODE_ENV="test", SQLITE_PATH=str(tmp / "agent.sqlite"),
                           AIDE_ENABLE_AGENTS="true", AIDE_MODEL_ADAPTER="openai", AIDE_EXTERNAL_MCP=str(external).lower(), AIDE_PUBLIC_ORIGIN="",
-                          AIDE_PARSER_MODE="local", MEDICAL_WARMUP="false", MEDICAL_USE_RERANKER="false",
+                          AIDE_PARSER_MODE="provider", MEDICAL_PARSER_MODEL="fixture-parser",
+                          MEDICAL_PARSER_BASE_URL=mock + "/v1", MEDICAL_PARSER_API_KEY="fixture-test-only",
+                          AIDE_STATIC_DIR=str(ROOT / "ui/dist"), MEDICAL_WARMUP="false", MEDICAL_USE_RERANKER="false",
                           CHROMA_PERSIST_DIR=str(tmp / "vectors"), CHROMA_CLIENT_MODE="local",
                           NOTES_LOCAL_SEARCH="false", AIDE_ENABLE_NOTE_EMBEDDINGS="false",
                           OPENAI_API_KEY="synthetic-loopback-only", OPENAI_CHAT_MODEL="openai/gpt-4o-mini",
@@ -191,10 +209,15 @@ async def run(tmp: Path, external: bool):
                           FASTMCP_CHECK_FOR_UPDATES="off")
         from main import app
         from core.auth_core import auth_service
-        if not external:
+
+        async def check():
             async with serving(app) as base:
                 await exercise(base, auth_service)
-            return
+                if browser:
+                    await browser_check(base, auth_service)
+
+        if not external:
+            return await check()
         from mcp_server import create_mcp_server
         from fastmcp import Client
         tools = await create_mcp_server()
@@ -206,13 +229,13 @@ async def run(tmp: Path, external: bool):
                 assert {name.split("_")[0] for name in public} == {"weather", "recipe", "news", "medical"}
                 assert {name for name in public if name.startswith("medical_")} == {"medical_search"}
                 print(f"PASS  MCP transport and {len(public)} public tools.")
-            async with serving(app) as base:
-                await exercise(base, auth_service)
+            await check()
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--external", action="store_true", help="Test HTTP instead of the in-process MCP transport")
+    parser.add_argument("--browser", action="store_true", help="Check the production UI against the loopback provider")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="aide-transport-") as directory:
-        asyncio.run(run(Path(directory), options.external))
+        asyncio.run(run(Path(directory), options.external, options.browser))
