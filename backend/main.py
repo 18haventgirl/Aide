@@ -71,7 +71,10 @@ app = FastAPI(title="Aide", version="3.0.0", lifespan=lifespan,
 
 @app.exception_handler(AssistantProblem)
 async def assistant_problem(request, exc):
-    return JSONResponse({"detail": str(exc)}, status_code=exc.status)
+    payload = {"detail": str(exc)}
+    if exc.code:
+        payload["code"] = exc.code
+    return JSONResponse(payload, status_code=exc.status)
 
 
 @app.exception_handler(RequestValidationError)

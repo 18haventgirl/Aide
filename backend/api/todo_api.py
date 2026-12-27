@@ -423,7 +423,8 @@ async def get_user_todos(
             completed=completed,
             priority=priority,
             limit=limit,
-            offset=offset
+            offset=offset,
+            overdue=overdue
         )
         
         # 转换为响应格式并处理过期过滤
@@ -431,13 +432,6 @@ async def get_user_todos(
         for todo in todos:
             # 检查是否过期
             is_overdue = todo.is_overdue()
-            
-            # 如果指定了过期过滤，则根据过期状态过滤
-            if overdue is not None:
-                if overdue and not is_overdue:
-                    continue
-                elif not overdue and is_overdue:
-                    continue
             
             todo_data = {
                 "id": todo.id,
@@ -583,6 +577,8 @@ async def update_todo(
             update_data['priority'] = request.priority
         if request.due_date is not None:
             update_data['due_date'] = request.due_date
+        elif 'due_date' in request.model_fields_set:
+            update_data['clear_due'] = True
         if request.note_id is not None:
             update_data['note_id'] = request.note_id
         

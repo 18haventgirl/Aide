@@ -12,6 +12,7 @@ from core.database_core import DatabaseClient
 from ..models.todo import Todo
 from ..models.note import Note
 from .user_service import UserService
+from .health_time import china_local_datetime
 
 
 class TodoService:
@@ -75,7 +76,7 @@ class TodoService:
                     title=title,
                     description=description,
                     priority=priority,
-                    due_date=due_date,
+                    due_date=china_local_datetime(due_date) if due_date is not None else None,
                     note_id=note_id
                 )
                 
@@ -110,7 +111,7 @@ class TodoService:
     
     def get_user_todos(self, user_id: int, completed: Optional[bool] = None,
                       priority: Optional[str] = None, limit: int = 50, 
-                      offset: int = 0) -> List[Todo]:
+                      offset: int = 0, *, overdue: Optional[bool] = None) -> List[Todo]:
         """
         获取用户的待办事项列表
         
@@ -120,6 +121,7 @@ class TodoService:
             priority: 优先级筛选
             limit: 限制数量
             offset: 偏移量
+            overdue: 分页前按北京时间判断是否逾期
             
         Returns:
             待办事项列表
@@ -133,6 +135,10 @@ class TodoService:
                 
                 if priority:
                     query = query.filter(Todo.priority == priority)
+                if overdue is not None:
+                    at = china_local_datetime()
+                    late = and_(Todo.completed.is_(False), Todo.due_date.isnot(None), Todo.due_date < at)
+                    query = query.filter(late if overdue else ~late)
                 
                 todos = query.order_by(
                     asc(Todo.completed),  # 未完成的优先显示
@@ -141,7 +147,8 @@ class TodoService:
                         else_=0
                     ).asc(),  # 空值在后
                     asc(Todo.due_date),  # 按截止日期排序
-                    desc(Todo.priority)  # 按优先级排序
+                    case((Todo.priority == 'high', 0), (Todo.priority == 'medium', 1), else_=2),
+                    asc(Todo.id)  # 稳定排序，避免翻页时出现重复或遗漏
                 ).offset(offset).limit(limit).all()
                 
                 return todos
@@ -152,7 +159,8 @@ class TodoService:
     
     def update_todo(self, todo_id: int, title: Optional[str] = None,
                    description: Optional[str] = None, priority: Optional[str] = None,
-                   due_date: Optional[datetime] = None, note_id: Optional[int] = None, *, owner_id: Optional[int] = None) -> Optional[Todo]:
+                   due_date: Optional[datetime] = None, note_id: Optional[int] = None, *,
+                    owner_id: Optional[int] = None, clear_due: bool = False) -> Optional[Todo]:
         """
         更新待办事项
         
@@ -185,7 +193,9 @@ class TodoService:
                 if priority is not None:
                     todo.priority = priority
                 if due_date is not None:
-                    todo.due_date = due_date
+                    todo.due_date = china_local_datetime(due_date)
+                elif clear_due:
+                    todo.due_date = None
                 if note_id is not None:
                     # 验证笔记是否存在
                     note = session.query(Note).filter(
@@ -302,7 +312,7 @@ class TodoService:
         """
         try:
             with self.db_client.get_session() as session:
-                now = datetime.now()
+                now = china_local_datetime()
                 todos = session.query(Todo).filter(
                     Todo.user_id == user_id,
                     Todo.completed == False,
@@ -407,7 +417,7 @@ class TodoService:
                 pending_todos = total_todos - completed_todos
                 
                 # 过期数
-                now = datetime.now()
+                now = china_local_datetime()
                 overdue_todos = session.query(Todo).filter(
                     Todo.user_id == user_id,
                     Todo.completed == False,

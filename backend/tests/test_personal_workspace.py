@@ -193,6 +193,32 @@ class WorkspaceTests(unittest.TestCase):
             self.service.save(8, KEY, self.draft())
         self.assertEqual(self.counts(), [1, 3, 3, 0, 1])
 
+    def test_task_updates_keep_account_wall_time_and_allow_explicit_removal(self):
+        plan = self.service.save(7, KEY, self.draft())
+        task_id = plan["steps"][0]["todo_id"]
+        service = TodoService(self.db)
+        utc = datetime.fromisoformat("2027-01-01T16:37:00+00:00")
+        self.assertTrue(service.update_todo(task_id, due_date=utc, owner_id=7))
+        self.assertTrue(service.update_todo(task_id, title="保留时分", owner_id=7))
+        edited = self.service.workspace(7)["plans"][0]["steps"][0]
+        self.assertEqual(edited["end"], "2027-01-02T00:37:00")
+        self.assertEqual(edited["start"], "2027-01-02T00:07:00")
+        self.assertIsNone(service.update_todo(task_id, clear_due=True, owner_id=8))
+        self.assertTrue(service.update_todo(task_id, clear_due=True, owner_id=7))
+        self.assertIsNone(self.service.workspace(7)["plans"][0]["steps"][0]["end"])
+
+    def test_due_filter_precedes_pagination_and_counts_use_beijing_time(self):
+        service = TodoService(self.db)
+        plan = self.service.save(7, KEY, self.draft())
+        ids = [s["todo_id"] for s in plan["steps"]]
+        service.update_todo(ids[0], due_date=MONDAY - timedelta(minutes=1), owner_id=7)
+        service.update_todo(ids[1], clear_due=True, owner_id=7)
+        with patch("service.services.todo_service.china_local_datetime", return_value=MONDAY):
+            self.assertEqual([t.id for t in service.get_user_todos(7, overdue=True)], [ids[0]])
+            self.assertEqual([t.id for t in service.get_user_todos(7, overdue=False, limit=1)], [ids[2]])
+            self.assertEqual([t.id for t in service.get_user_todos(7, overdue=False, offset=1)], [ids[1]])
+            self.assertEqual(len(service.get_overdue_todos(7)), 1)
+
     def test_live_edits_veto_undo_and_stale_task_actions(self):
         old = self.service.save(7, KEY, self.draft())
         todo = old["steps"][0]["todo_id"]
@@ -235,6 +261,19 @@ class WorkspaceTests(unittest.TestCase):
         self.assertIsNone(self.service.workspace(7)["suggestion"])
         self.now += timedelta(days=1)
         self.assertEqual(self.service.workspace(7)["suggestion"]["kind"], "late")
+
+    def test_delivered_note_can_change_and_clear_a_tag_without_changing_its_contents(self):
+        plan = self.service.save(7, KEY, self.draft())
+        task = self.task(plan, "deliver", title="项目提纲", body="交付内容")
+        note_id = self.service.execute(7, KEY, 0, task)["steps"][0]["note_id"]
+        notes = NoteService(self.db)
+        self.assertEqual(notes.update_note(note_id, tag="lifestyle tips", owner_id=7).tag, "lifestyle tips")
+        self.assertIsNone(notes.update_note(note_id, tag="unknown", title="不应写入", owner_id=7))
+        self.assertIsNone(notes.update_note(note_id, tag="", owner_id=8))
+        self.assertEqual(notes.get_note(note_id).tag, "lifestyle tips")
+        self.assertIsNone(notes.update_note(note_id, tag="", owner_id=7).tag)
+        saved = notes.get_note(note_id)
+        self.assertEqual((saved.tag, saved.title, saved.content), (None, "项目提纲", "交付内容"))
 
     def test_artifact_is_committed_once_and_survives_plan_removal(self):
         plan = self.service.save(7, KEY, self.draft())
@@ -342,6 +381,21 @@ class DraftTests(unittest.TestCase):
         prompt = with_memory(history, [{"text": "background"}])
         self.assertNotIn("background", str(history))
         self.assertIn("background", prompt[0]["content"])
+
+    def test_planning_format_diagnostics_never_echo_the_untrusted_reply(self):
+        request = Compose(purpose="plan", goal="test", minutes=15, target_revision="b" * 64)
+        good = '{"title":"Plan","steps":[{"title":"step","minutes":15}]}'
+        self.assertEqual(parse_draft(request, "\ufeff```JSON\n" + good + "\n```")["title"], "Plan")
+        for text, code in [
+            ("private-model-reply" + good, "plan_json"),
+            (good.replace('"minutes":15', '"minutes":5,"minutes":15'), "plan_json"),
+            (good.replace("15", '"15"'), "plan_shape"),
+            (good.replace("15", "16"), "plan_duration"),
+        ]:
+            with self.subTest(code=code), self.assertRaises(AssistantProblem) as caught:
+                parse_draft(request, text)
+            self.assertEqual((caught.exception.status, caught.exception.code), (502, code))
+            self.assertNotIn("private-model-reply", str(caught.exception))
 
     def test_stream_failure_or_tool_response_never_becomes_a_draft(self):
         class Response:

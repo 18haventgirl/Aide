@@ -53,10 +53,12 @@ def _messages(request: Compose, memories):
     if request.purpose == "plan":
         system = (
             '你是个人计划助理。只输出一个 JSON 对象，格式为 '
-            '{"title":"短标题","steps":[{"title":"用动词开头的行动","detail":"怎样完成及核对结果","minutes":20}]}。'
+            '{"title":"短标题","steps":[{"title":"用动词开头的行动","detail":"怎样完成及核对结果","minutes":15}]}。'
             '将目标拆成 2 至 7 个有先后顺序、可独立验收的步骤。标题各不相同，贴合具体目标。'
-            f'每步为 5 到 {request.minutes} 之间的整数分钟。每步说明少于 200 字。'
-            '日期和排程交由客户端确认，不输出其他字段，不要代码块。'
+            f'minutes 仅填 5 到 {request.minutes} 之间的整数，不能加引号或单位。'
+            '需要更长时间的步骤应提前拆分。每步说明少于 200 字，正文引用使用中文引号。'
+            '日期和排程交由客户端确认。输出前检查 JSON 语法、时长上限和字段名。'
+            '不要输出其他字段、解释、Markdown 或代码块。'
         )
     else:
         if not request.step:
@@ -76,34 +78,48 @@ def _messages(request: Compose, memories):
         [{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}], memories)]
 
 
+def _unique_fields(pairs):
+    # A repeated title, duration or steps field makes the preview ambiguous.
+    item = dict(pairs)
+    if len(item) != len(pairs):
+        raise ValueError("duplicate key")
+    return item
+
+
 def parse_draft(request: Compose, text: str):
-    text = text.strip()
+    text = text.strip().removeprefix("\ufeff").strip()
     if request.purpose == "note":
         if not text or len(text) > 9000:
-            raise AssistantProblem("模型没有返回可用的笔记草稿，可以继续手写。", 502)
+            raise AssistantProblem("模型没有返回可用的笔记草稿，可以继续手写。", 502, code="note_size")
         return {"body": text}
     try:
         fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", text, re.S | re.I)
-        obj = json.loads(fenced.group(1) if fenced else text)
+        obj = json.loads(fenced.group(1) if fenced else text, object_pairs_hook=_unique_fields)
+    except (ValueError, RecursionError):
+        raise AssistantProblem("模型没有返回完整、明确的计划。可以快速拆分或手动编辑。", 502,
+                               code="plan_json") from None
+    try:
         result = StepList.model_validate(obj)
-        if any(step.minutes > request.minutes for step in result.steps):
-            raise ValueError
-        return result.model_dump()
-    except (ValueError, ValidationError, RecursionError):
-        raise AssistantProblem("模型返回的步骤格式或时长不合适。可以快速拆分，再自行编辑。", 502) from None
+    except ValidationError:
+        raise AssistantProblem("模型返回的步骤缺少必要信息、重复或格式不符。可以快速拆分后编辑。", 502,
+                               code="plan_shape") from None
+    if any(step.minutes > request.minutes for step in result.steps):
+        raise AssistantProblem(f"模型给出的单步时长超过 {request.minutes} 分钟。可调整可用时间或改用快速拆分。",
+                               502, code="plan_duration")
+    return result.model_dump()
 
 
 async def _stream_text(response):
     """Read a bounded Chat Completions event stream, allowing regular JSON as well."""
     if response.status_code != 200:
         if response.status_code == 429:
-            raise AssistantProblem("模型请求过于频繁，请稍后再试。", 429)
-        raise AssistantProblem("模型暂未响应，草稿还在。可以改用快速拆分或手动编辑。", 502)
+            raise AssistantProblem("模型请求过于频繁，请稍后再试。", 429, code="provider_limit")
+        raise AssistantProblem("模型暂未响应，草稿还在。可以改用快速拆分或手动编辑。", 502, code="provider_status")
     raw = bytearray()
     async for chunk in response.aiter_bytes():
         raw.extend(chunk)
         if len(raw) > 512_000:
-            raise AssistantProblem("模型返回内容过长，请缩小目标后重试。", 502)
+            raise AssistantProblem("模型返回内容过长，请缩小目标后重试。", 502, code="provider_size")
     data = raw.decode("utf-8").strip()
     if data.startswith("{"):
         message = json.loads(data)["choices"][0]
@@ -160,6 +176,10 @@ async def generate(request: Compose, memories):
                         raise ValueError
         return parse_draft(request, result)
     except TimeoutError:
-        raise AssistantProblem("模型响应超时。已保留输入，可稍后重试。", 504) from None
-    except (httpx.HTTPError, ValueError, IndexError, TypeError, AttributeError, KeyError, RecursionError):
-        raise AssistantProblem("未收到完整的模型回复。请稍后重试或手动编辑。", 502) from None
+        raise AssistantProblem("模型响应超时。已保留输入，可稍后重试。", 504, code="provider_timeout") from None
+    except httpx.TimeoutException:
+        raise AssistantProblem("连接模型超时。已保留输入，可稍后重试。", 504, code="provider_timeout") from None
+    except httpx.HTTPError:
+        raise AssistantProblem("与模型的连接中断。请稍后重试或手动编辑。", 502, code="provider_network") from None
+    except (ValueError, IndexError, TypeError, AttributeError, KeyError, RecursionError):
+        raise AssistantProblem("未收到完整的模型回复。请稍后重试或手动编辑。", 502, code="provider_stream") from None

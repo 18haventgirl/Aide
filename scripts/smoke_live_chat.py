@@ -21,7 +21,7 @@ from unittest.mock import patch
 import httpx
 from websockets.asyncio.client import connect
 
-from assistant import BACKEND, configure, options, read_key, target_from, text_model_from
+from assistant import BACKEND, configure, options, profile_key, target_from, text_model_from
 from smoke_agents import browser_roundtrip, serving
 
 
@@ -134,6 +134,17 @@ async def exercise(base, service, profile):
     print("PASS live chat workflow", flush=True)
 
 
+def draft_failure(response):
+    """Report a finite error category, never user input, model output or the response body."""
+    try:
+        code = response.json().get("code")
+    except (ValueError, AttributeError):
+        return "unexpected_response"
+    known = ("plan_json", "plan_shape", "plan_duration", "note_size", "provider_stream",
+             "provider_limit", "provider_status", "provider_size", "provider_timeout", "provider_network")
+    return code if code in known else "rejected"
+
+
 async def personal_journey(base, service, profile):
     """Three synthetic, tool-free calls. All writes go to a disposable account."""
     username, password = "isolated-planning-test", secrets.token_urlsafe(24)
@@ -167,7 +178,8 @@ async def personal_journey(base, service, profile):
             start = time.monotonic()
             res = await http.post(root + "/compose", json={**prompt, "purpose": purpose, **fields})
             print(f"TEST personal-{purpose} http={res.status_code} total={time.monotonic()-start:.2f}s", flush=True)
-            require(res.status_code == 200, purpose + " rejected")
+            if res.status_code != 200:
+                raise TestFailure(f"{purpose} {draft_failure(res)}")
             return res.json()
 
         draft = await compose("plan", memories=refs)
@@ -254,7 +266,7 @@ def main():
             raise TestFailure("specify --text-model for --personal")
         if text_model:
             print(f"PROFILE text-only {profile.origin} {text_model}", flush=True)
-        key = read_key(args.ask_key)
+        key = profile_key(args, profile)
         logging.disable(logging.CRITICAL)
         with tempfile.TemporaryDirectory(prefix="aide-live-") as data:
             bundle = Path(os.environ["AIDE_SMOKE_STATIC"]) if os.getenv("AIDE_SMOKE_STATIC") else None

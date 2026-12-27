@@ -95,8 +95,8 @@ class Todo(BaseModel):
         if not due_date_value or completed_value:
             return False
         
-        from datetime import datetime
-        return datetime.now() > due_date_value
+        from service.services.health_time import china_local_datetime
+        return china_local_datetime() > china_local_datetime(due_date_value)
     
     def get_priority_level(self):
         """获取优先级数值（用于排序）"""

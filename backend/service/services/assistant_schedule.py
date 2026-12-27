@@ -12,9 +12,10 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 
 class AssistantProblem(Exception):
-    def __init__(self, message: str, status: int = 409):
+    def __init__(self, message: str, status: int = 409, *, code: str | None = None):
         super().__init__(message)
         self.status = status
+        self.code = code
 
 
 class Input(BaseModel):

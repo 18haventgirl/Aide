@@ -290,7 +290,7 @@ class NoteService:
                     return None
                 
                 # 验证标签
-                if tag is not None:
+                if tag:
                     Note.validate_tag(tag)
                 
                 # 更新字段
@@ -299,7 +299,7 @@ class NoteService:
                 if content is not None:
                     note.content = content
                 if tag is not None:
-                    note.tag = tag
+                    note.tag = tag or None
                 if status is not None:
                     note.status = status
                 
