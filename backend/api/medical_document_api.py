@@ -3,7 +3,7 @@
 from datetime import date
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
@@ -47,16 +47,19 @@ async def _call(fn, *args):
 
 
 @medical_document_router.post("/parse-text")
-async def parse_text(request: TextParseRequest, current_user: dict[str, Any] = CurrentUser):
+async def parse_text(request: TextParseRequest, current_user: dict[str, Any] = CurrentUser,
+                     consent: str | None = Header(None, alias="X-Aide-Parser-Consent")):
     try:
-        return success_response(await _service().parse(int(current_user["user_id"]), request.name, text=request.text))
+        return success_response(await _service().parse(
+            int(current_user["user_id"]), request.name, text=request.text, provider_consent=consent))
     except ParserError as exc:
         raise HTTPException(exc.status_code, detail=str(exc)) from exc
 
 
 @medical_document_router.post("/parse-file")
 async def parse_file(request: Request, filename: str = Query(min_length=1, max_length=200),
-                     current_user: dict[str, Any] = CurrentUser):
+                     current_user: dict[str, Any] = CurrentUser,
+                     consent: str | None = Header(None, alias="X-Aide-Parser-Consent")):
     # Raw request body avoids unbounded multipart spooling before the size check.
     body = bytearray()
     async for chunk in request.stream():
@@ -65,7 +68,8 @@ async def parse_file(request: Request, filename: str = Query(min_length=1, max_l
         body.extend(chunk)
     filename = filename.replace("\\", "/").split("/")[-1]
     try:
-        return success_response(await _service().parse(int(current_user["user_id"]), filename, data=bytes(body)))
+        return success_response(await _service().parse(
+            int(current_user["user_id"]), filename, data=bytes(body), provider_consent=consent))
     except ParserError as exc:
         raise HTTPException(exc.status_code, detail=str(exc)) from exc
 

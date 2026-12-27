@@ -9,6 +9,8 @@ from uuid import uuid4
 from sqlalchemy import update
 from starlette.concurrency import run_in_threadpool
 
+from core.model_target import model_target
+from core.runtime import parser_mode
 from medical_parser.documents import extract_file, extract_text
 from medical_parser.extractor import extract_record
 from medical_parser.schema import FIELD_LABELS, ParserError
@@ -23,12 +25,16 @@ class MedicalDocumentService:
         # The API and agent session adapters may run on different event loops.
         self._slots = threading.BoundedSemaphore(2)
 
-    async def parse(self, user_id: int, name: str, *, data: bytes | None = None, text: str | None = None) -> dict:
+    async def parse(self, user_id: int, name: str, *, data: bytes | None = None, text: str | None = None,
+                    provider_consent: str | None = None) -> dict:
+        target = model_target(parser=True) if parser_mode() == "provider" else None
+        if target is not None and provider_consent != target.revision:
+            raise ParserError("当前模型服务尚未获本次授权。请刷新病历解析页，核对接收方后再提交。", 409)
         if not self._slots.acquire(blocking=False):
             raise ParserError("当前解析任务较多，请稍后重试。", 429)
         try:
             lines = await run_in_threadpool(extract_file, name, data) if data is not None else extract_text(text or "")
-            result = await extract_record(lines)
+            result = await extract_record(lines, target=target) if target else await extract_record(lines)
             digest = hashlib.sha256(data if data is not None else (text or "").encode("utf-8")).hexdigest()
             return await run_in_threadpool(self._create, user_id, name, digest, result)
         finally:

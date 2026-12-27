@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
+import type { ModelTarget } from '../studio/Navigation';
 import type { Message } from "../lib/types";
 import { readCitations } from '../lib/chat-payload';
 import { ChatMarkdown } from "./ChatMarkdown";
@@ -10,6 +11,7 @@ import { ConversationList } from "./ConversationList";
 import { useAppSelector } from "../store/hooks";
 
 interface ChatProps {
+  target?: ModelTarget;
   messages: Message[];
   onSendMessage: (message: string) => void;
   isLoading?: boolean;
@@ -22,7 +24,7 @@ interface ChatProps {
 }
 
 export function Chat({
-  messages, onSendMessage, isLoading, streamingResponse, onStop,
+  target, messages, onSendMessage, isLoading, streamingResponse, onStop,
   wsStatus = 'disconnected', conversationId, onSelectConversation, conversationListKey,
 }: ChatProps) {
   const { user } = useAppSelector(s => s.auth);
@@ -57,7 +59,9 @@ export function Chat({
 
   return (
     <div className="relative flex h-full min-h-0 flex-col">
-      <WorkspaceHeader title="智能对话" description="从一个问题、一条灵感，或今天的计划开始。" actions={
+      <WorkspaceHeader title="智能对话" description={target
+        ? `发送后，本轮内容、会话历史及调用的工具结果将交给 ${target.origin} 的 ${target.model} 处理。请勿输入敏感信息。`
+        : '消息会发送到已配置的模型服务，请勿输入敏感信息。'} actions={
         <Button variant="outline" size="sm" onClick={() => setShowConversationList(true)}><History className="h-4 w-4" />会话记录</Button>
       } />
 

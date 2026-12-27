@@ -120,6 +120,36 @@ class SessionTests(unittest.TestCase):
                 self.assertIn("Secure", login.headers["set-cookie"])
                 self.assertNotIn("access_token", login.text)
 
+    def test_public_probes_do_not_disclose_private_destinations_or_keys(self):
+        with patch.dict(os.environ, AIDE_PARSER_MODE="provider", MEDICAL_PARSER_MODEL="openai/fixture",
+                        MEDICAL_PARSER_API_KEY="unused-private-key",
+                        MEDICAL_PARSER_BASE_URL="https://model.example:444/private-path/v1"):
+            summary = self.client.get("/api/capabilities")
+            self.assertNotIn("parserTarget", summary.json())
+            self.assertNotIn("model.example", summary.text)
+            self.login(browser=True)
+            response = self.client.get("/api/capabilities")
+            target = response.json()["parserTarget"]
+            self.assertEqual(target["origin"], "https://model.example:444")
+            self.assertEqual(target["model"], "fixture")
+            self.assertEqual(len(target["revision"]), 64)
+            self.assertNotIn("private-path", response.text)
+            self.assertNotIn("unused-private-key", response.text)
+
+    def test_invalid_public_origins_and_insecure_model_destinations_are_rejected(self):
+        from core.model_target import ModelTarget
+        with patch.dict(os.environ, NODE_ENV="production", AIDE_ENABLE_LOCAL_TEST_LOGIN="false"):
+            for origin in ("https://example.invalid:bad", "https://example.invalid/path", "https://a b",
+                           "https://user@example.invalid", " https://example.invalid", "https://example.invalid?"):
+                with self.subTest(origin=origin), patch.dict(os.environ, AIDE_PUBLIC_ORIGIN=origin):
+                    with self.assertRaises(RuntimeError):
+                        validate_config()
+        for url in ("http://models.example/v1", "https://a@models.example/v1", "https://host/v1?key=example",
+                    "https://host:bad/v1", "http://127.0.0.1.example/v1"):
+            with self.subTest(url=url), self.assertRaises(RuntimeError):
+                ModelTarget(url, "fixture").describe()
+        self.assertEqual(ModelTarget("http://127.0.0.1:8081/v1", "fixture").origin, "http://127.0.0.1:8081")
+
     def test_login_budget_includes_misses_and_is_bounded(self):
         with patch("api.auth_api._budget", LoginBudget(limit=1)):
             self.assertEqual(self.login(password="incorrect").status_code, 401)

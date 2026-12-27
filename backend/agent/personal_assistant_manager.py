@@ -19,6 +19,7 @@ from service.models.todo import Todo
 from service.services.preference_service import PreferenceService
 from service.services.todo_service import TodoService
 from core.database_core import DatabaseClient
+from core.model_target import model_target
 from core.runtime import enabled
 
 from agents import (
@@ -141,8 +142,9 @@ class PersonalAssistantManager:
     
     def _create_model(self):
         """Use one reusable async client for OpenAI-compatible chat endpoints."""
-        model_name = os.getenv("OPENAI_CHAT_MODEL") or "gpt-4o"
-        base_url = os.getenv("OPENAI_API_BASE_URL") or "https://api.openai.com/v1"
+        target = model_target()
+        base_url = target.base_url
+        model_name = os.getenv("OPENAI_CHAT_MODEL") or target.model
         if os.getenv("AIDE_MODEL_ADAPTER") == "litellm":
             from agents.extensions.models.litellm_model import LitellmModel
             if base_url.rstrip("/") != "https://api.openai.com/v1" and "/" not in model_name:
@@ -153,7 +155,7 @@ class PersonalAssistantManager:
             base_url=base_url, api_key=os.getenv("OPENAI_API_KEY"), max_retries=1, timeout=90,
         )
         return OpenAIChatCompletionsModel(
-            model=model_name.removeprefix("openai/"), openai_client=self._model_client,
+            model=target.model, openai_client=self._model_client,
         )
 
     def _create_model_settings(self) -> ModelSettings:

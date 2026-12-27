@@ -6,7 +6,11 @@ import { Modal } from './Reader';
 import type { StudioView } from './Studio';
 
 export type Page = StudioView | 'chat' | 'medical-parser' | 'personal' | 'agents';
-export type Capabilities = { agents: boolean; parser: 'local' | 'provider'; ocr: boolean };
+export interface ModelTarget { origin: string; model: string; revision: string }
+export type Capabilities = {
+  agents: boolean; parser: 'local' | 'provider'; ocr: boolean;
+  parserTarget?: ModelTarget; chatTarget?: ModelTarget;
+};
 
 const core = [
   { id: 'overview', name: '健康概览', icon: LayoutGrid },

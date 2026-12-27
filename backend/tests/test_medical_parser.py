@@ -234,6 +234,41 @@ class PersistenceTests(unittest.TestCase):
             app.dependency_overrides.clear()
             self.assertIn(client.get('/api/medical-documents').status_code, (401, 403))
 
+    def test_provider_consent_matches_current_destination_for_both_input_modes(self):
+        from api.medical_document_api import medical_document_router
+        from core.auth_core import get_current_user
+        from core.model_target import model_target
+        app = FastAPI()
+        app.include_router(medical_document_router)
+        app.dependency_overrides[get_current_user] = lambda: {"user_id": "1"}
+        with (patch.dict(os.environ, AIDE_PARSER_MODE="provider", MEDICAL_PARSER_MODEL="model-a",
+                         MEDICAL_PARSER_BASE_URL="https://models.example/v1"),
+              patch("api.medical_document_api._service", return_value=self.service),
+              patch("service.services.medical_document_service.extract_record", AsyncMock(return_value=extraction())) as extract,
+              TestClient(app) as client):
+            target = model_target(parser=True)
+            authorized = {"X-Aide-Parser-Consent": target.revision}
+            for path, payload in [("parse-text", {"json": {"text": TEXT}}),
+                                  ("parse-file?filename=sample.txt", {"content": TEXT.encode()})]:
+                url = "/medical-documents/" + path
+                with self.subTest(path=path):
+                    before = extract.await_count
+                    self.assertEqual(client.post(url, **payload).status_code, 409)
+                    with patch.dict(os.environ, MEDICAL_PARSER_MODEL="model-b"):
+                        self.assertEqual(client.post(url, headers=authorized, **payload).status_code, 409)
+                    with patch.dict(os.environ, MEDICAL_PARSER_BASE_URL="https://other.example/v1"):
+                        self.assertEqual(client.post(url, headers=authorized, **payload).status_code, 409)
+                    self.assertEqual(extract.await_count, before)
+                    response = client.post(url, headers=authorized, **payload)
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertEqual(extract.await_count, before + 1)
+                    self.assertEqual(extract.await_args.kwargs["target"], target)
+            # A tool has no authority to opt the user in to another provider.
+            with self.assertRaises(ParserError) as denied:
+                asyncio.run(self.service.parse(1, "对话中的病历", text=TEXT))
+            self.assertEqual(denied.exception.status_code, 409)
+            self.assertEqual(extract.await_count, 2)
+
     def test_invalid_request_does_not_echo_patient_input(self):
         from api.medical_document_api import medical_document_router
         from core.auth_core import get_current_user

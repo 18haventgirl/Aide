@@ -1,7 +1,6 @@
 # Optional assistant / MCP runtime. No PyTorch or downloaded BGE weights.
--r requirements-core.txt
+-r requirements-provider.txt
 openai-agents[litellm]==0.30.0
-openai==3.76.1
 litellm==1.115.1
 fastmcp==4.2.11
 mcp==2.4.1

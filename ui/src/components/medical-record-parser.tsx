@@ -34,7 +34,8 @@ function suggestedDate(document: MedicalDocument) {
 }
 
 export function MedicalRecordParser({ onSaved, options }: { onSaved: () => void; options: Capabilities }) {
-  const [approved, approve] = useState(false);
+  const [approvedTarget, approve] = useState('');
+  const approved = !!approvedTarget && approvedTarget === options.parserTarget?.revision;
   const permitted = options.parser === 'local' || approved;
   const [mode, setMode] = useState<'file' | 'text'>('file');
   const [text, setText] = useState('');
@@ -77,9 +78,11 @@ export function MedicalRecordParser({ onSaved, options }: { onSaved: () => void;
     setFields(document.reviewed?.fields || Object.fromEntries(Object.entries(document.result.fields).map(([key, value]) => [key, value.value])));
     setObservedDate(suggestedDate(document)); setHighlight([]); setSourceTab('text'); setError('');
   };
-  const reset = () => { setDraft(null); setFile(null); setText(''); setFields({}); setError(''); setHighlight([]); };
+  const reset = () => { approve(''); setDraft(null); setFile(null); setText(''); setFields({}); setError(''); setHighlight([]); };
   const chooseFile = (selected: File | undefined) => {
     if (!selected) return;
+    approve('');
+    setFile(null);
     if (!options.ocr && /\.(png|jpe?g)$/i.test(selected.name)) { setError('当前服务未安装 OCR，请粘贴文字或使用可复制文字的文件。'); return; }
     if (selected.size > 10 * 1024 * 1024 || selected.size === 0) { setError('请选择非空文件，且大小不超过 10 MB。'); return; }
     if (!/\.(pdf|png|jpe?g|docx|txt)$/i.test(selected.name)) { setError('支持 PDF、PNG、JPG、DOCX 和 TXT。'); return; }
@@ -87,10 +90,13 @@ export function MedicalRecordParser({ onSaved, options }: { onSaved: () => void;
   };
   const parse = async () => {
     if (!permitted || busy) return;
-    approve(false);
+    const target = options.parser === 'provider' ? approvedTarget : undefined;
+    approve('');
     setBusy('parsing'); setError('');
     try {
-      const document = mode === 'file' && file ? await medicalDocumentAPI.parseFile(file) : await medicalDocumentAPI.parseText(text.trim());
+      const document = mode === 'file' && file
+        ? await medicalDocumentAPI.parseFile(file, target)
+        : await medicalDocumentAPI.parseText(text.trim(), target);
       if (mounted.current) { applyDraft(document); await loadHistory(); }
     } catch (e) { if (mounted.current) setError(errorMessage(e)); }
     finally { if (mounted.current) setBusy(null); }
@@ -102,7 +108,7 @@ export function MedicalRecordParser({ onSaved, options }: { onSaved: () => void;
       return;
     }
     setBusy('opening'); setError('');
-    try { const document = await medicalDocumentAPI.get(id); if (mounted.current) { setFile(null); applyDraft(document); setHistoryOpen(false); } }
+    try { const document = await medicalDocumentAPI.get(id); if (mounted.current) { approve(''); setFile(null); applyDraft(document); setHistoryOpen(false); } }
     catch (e) { if (mounted.current) setError(errorMessage(e)); }
     finally { if (mounted.current) setBusy(null); }
   };
@@ -167,7 +173,7 @@ export function MedicalRecordParser({ onSaved, options }: { onSaved: () => void;
               <h2 className="text-lg font-semibold">导入就诊材料</h2>
               <p className="mt-1 text-sm leading-6 text-muted-foreground">支持门诊病历和出院小结，一次整理一份材料。</p>
               <div className="mt-4 flex gap-6" role="tablist" aria-label="输入方式">
-                {(['file', 'text'] as const).map(tab => <button role="tab" aria-selected={mode === tab} key={tab} disabled={!!busy} onClick={() => setMode(tab)} className={`rounded-none border-b-2 pb-3 text-sm ${mode === tab ? 'border-primary font-medium text-primary' : 'border-transparent text-muted-foreground hover:text-foreground'}`}>{tab === 'file' ? '上传文件' : '粘贴文字'}</button>)}
+                {(['file', 'text'] as const).map(tab => <button role="tab" aria-selected={mode === tab} key={tab} disabled={!!busy} onClick={() => { approve(''); setMode(tab); }} className={`rounded-none border-b-2 pb-3 text-sm ${mode === tab ? 'border-primary font-medium text-primary' : 'border-transparent text-muted-foreground hover:text-foreground'}`}>{tab === 'file' ? '上传文件' : '粘贴文字'}</button>)}
               </div>
             </div>
             <div className="p-5 sm:p-6">
@@ -182,15 +188,17 @@ export function MedicalRecordParser({ onSaved, options }: { onSaved: () => void;
                 <p className="mt-3 text-sm leading-6 text-muted-foreground">请保持照片清晰、方向正确，完整保留就诊日期与医嘱。</p>
               </> : <>
                 <label htmlFor="medical-source-input" className="sr-only">病历原文</label>
-                <textarea id="medical-source-input" value={text} disabled={!!busy} onChange={e => setText(e.target.value)} maxLength={40000} rows={10} placeholder="在这里粘贴病历原文…
+                <textarea id="medical-source-input" value={text} disabled={!!busy} onChange={e => { approve(''); setText(e.target.value); }} maxLength={40000} rows={10} placeholder="在这里粘贴病历原文…
 
 保留就诊日期、诊断中的限定词和完整医嘱，方便逐项核对。" className="field-control min-h-60 resize-y sm:min-h-56" />
                 <p className="mt-2 text-right text-xs tabular-nums text-muted-foreground">{text.length.toLocaleString()} / 40,000</p>
               </>}
               <div className="mt-5 flex flex-col gap-4 border-t border-border pt-5 sm:flex-row sm:items-center sm:justify-between">
                 {options.parser === 'provider'
-                  ? <label className="text-sm leading-6 text-amber-900"><input type="checkbox" checked={approved} disabled={!!busy}
-                    onChange={e => approve(e.target.checked)} /> 我同意将本次文档提取的文字发送至已配置的模型服务。</label>
+                  ? <label className="break-words text-sm leading-6 text-amber-900"><input type="checkbox" checked={approved}
+                    disabled={!!busy || !options.parserTarget || (mode === 'file' ? !file : text.trim().length < 10)}
+                    onChange={e => approve(e.target.checked ? options.parserTarget?.revision || '' : '')} />{' '}
+                    我同意将本次提取的文字发送到 {options.parserTarget?.origin}（{options.parserTarget?.model}）。文字中可能含有个人信息。</label>
                   : <p className="max-w-sm text-sm leading-6 text-muted-foreground">当前服务器本地解析，不调用外部模型。请保留“主诉”“医嘱”等字段标题。</p>}
                 <Button onClick={() => void parse()} disabled={!permitted || !!busy || (mode === 'file' ? !file : text.trim().length < 10)} className="shrink-0">{busy === 'parsing' ? <><Loader2 className="h-4 w-4 animate-spin" />正在解析…</> : <><ScanLine className="h-4 w-4" />开始解析</>}</Button>
               </div>
@@ -201,7 +209,7 @@ export function MedicalRecordParser({ onSaved, options }: { onSaved: () => void;
               <span className="mb-4 inline-flex rounded-lg bg-primary/5 p-2 text-primary"><FileText className="h-5 w-5" /></span>
               <h2 className="text-base font-semibold">体验解析流程</h2>
               <p className="mt-2 text-sm leading-6 text-muted-foreground">选择一份虚构病历，先熟悉导入、核对与保存。</p>
-              <div className="mt-4 space-y-2">{(['outpatient', 'discharge'] as const).map(type => <button disabled={!!busy} key={type} onClick={() => { setMode('text'); setText(samples[type]); setFile(null); setError(''); }} className="flex w-full items-center justify-between rounded-lg border border-border px-3 py-3 text-sm hover:border-primary/30 hover:bg-primary/5 hover:text-primary">{typeLabel(type)}<ArrowUpRight className="h-4 w-4 text-muted-foreground" /></button>)}</div>
+              <div className="mt-4 space-y-2">{(['outpatient', 'discharge'] as const).map(type => <button disabled={!!busy} key={type} onClick={() => { approve(''); setMode('text'); setText(samples[type]); setFile(null); setError(''); }} className="flex w-full items-center justify-between rounded-lg border border-border px-3 py-3 text-sm hover:border-primary/30 hover:bg-primary/5 hover:text-primary">{typeLabel(type)}<ArrowUpRight className="h-4 w-4 text-muted-foreground" /></button>)}</div>
               <p className="mt-3 text-xs text-muted-foreground">虚构样例，不包含真实个人信息</p>
             </div>
             <div className="px-1">

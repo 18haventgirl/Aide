@@ -4,6 +4,7 @@ import json
 import os
 import re
 
+from core.model_target import ModelTarget
 from .schema import FIELD_LABELS, SCHEMA_VERSION, ModelExtraction, ParserError, SourceLine
 
 
@@ -60,19 +61,17 @@ def ground_result(raw: dict, lines: list[SourceLine], *, local_spans: dict[str, 
             "fields": fields, "warnings": warnings, "source_lines": [line.model_dump() for line in lines]}
 
 
-async def extract_record(lines: list[SourceLine]) -> dict:
-    from core.runtime import parser_mode
-    if parser_mode() == "local":
+async def extract_record(lines: list[SourceLine], *, target: ModelTarget | None = None) -> dict:
+    # Local is the only implicit path. A caller must explicitly select the
+    # destination it checked before decoding the document.
+    if target is None:
         from .local import extract_local
         return extract_local(lines)
     from openai import AsyncOpenAI
     key = os.getenv("MEDICAL_PARSER_API_KEY") or os.getenv("OPENAI_API_KEY")
-    base_url = os.getenv("MEDICAL_PARSER_BASE_URL") or os.getenv("OPENAI_API_BASE_URL", "https://api.openai.com/v1")
-    model = os.getenv("MEDICAL_PARSER_MODEL") or os.getenv("OPENAI_CHAT_MODEL", "gpt-4o")
+    base_url, model = target.base_url, target.model
     if not key:
         raise ParserError("尚未配置解析模型，请配置 OPENAI_API_KEY 或 MEDICAL_PARSER_API_KEY。", 503)
-    if model.startswith("openai/"):
-        model = model[len("openai/"):]
     contract = {"document_type": "outpatient | discharge | unknown",
                 "fields": {name: {"value": "原文的连续片段或空字符串", "line_ids": ["p1-l1"]}
                            for name in FIELD_LABELS}}

@@ -74,7 +74,9 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
     const controller = new AbortController();
     setCapabilityError(false);
     apiClient.get<Capabilities>('/api/capabilities', { signal: controller.signal }).then(({ data }) => {
-      if (!['local', 'provider'].includes(data.parser)) throw new Error('Unknown parser mode');
+      if (!['local', 'provider'].includes(data.parser) || (data.parser === 'provider' && !data.parserTarget?.revision)) {
+        throw new Error('Unknown parser mode or destination');
+      }
       if (!controller.signal.aborted) setCapabilities(data);
     }).catch(() => { if (!controller.signal.aborted) setCapabilityError(true); });
     return () => controller.abort();
@@ -373,7 +375,7 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
         {!demo && user && <Suspense fallback={<p className="a-status" role="status">正在加载工具…</p>}>
           {chatEnabled && <div className={`${workspace === 'chat' ? 'flex' : 'hidden'} min-h-0 flex-1 flex-col`}>
             {wsError && <p role="alert" className="a-warning">{wsError}</p>}
-            <Chat messages={messages} onSendMessage={handleSendMessage} isLoading={isLoading || isRestoring}
+            <Chat target={capabilities?.chatTarget} messages={messages} onSendMessage={handleSendMessage} isLoading={isLoading || isRestoring}
               onStop={isLoading ? () => getWebSocketService()?.send({ type: 'cancel_chat', content: '' }) : undefined}
               streamingResponse={streamingResponse} wsStatus={wsStatus} conversationId={conversationId}
               onSelectConversation={handleSelectConversation} conversationListKey={conversationListKey} />
