@@ -53,6 +53,8 @@ export function writeReceiptLabels(value: unknown): string[] {
 
 export interface ChatResponse {
   write_receipts?: string[];
+  record_links?: string[];
+  record_action?: Record<string, unknown>;
   conversation_id?: string;
   current_agent?: string;
   messages?: { content: string; agent: string }[];
@@ -81,6 +83,8 @@ export function parseChatResponse(raw: unknown): ChatResponse {
     if (typeof raw[key] === 'boolean') result[key] = raw[key];
   }
   if (Array.isArray(raw.write_receipts)) result.write_receipts = strings(raw.write_receipts);
+  if (isRecord(raw.record_action)) result.record_action = raw.record_action;
+  if (Array.isArray(raw.record_links)) result.record_links = strings(raw.record_links).filter(key => /^[a-f0-9]{32}$/.test(key));
   if (Array.isArray(raw.messages)) result.messages = rows(raw.messages)
     .filter(item => typeof item.content === 'string')
     .map(item => ({ content: text(item.content), agent: text(item.agent) }));

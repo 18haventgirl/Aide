@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiClient } from '../services/apiService';
 import { toApiError } from '../lib/api-errors';
+import type { Entry, EntryKind } from './recordActions';
 import type { Draft, Manage, Memory, MemoryInput, MemoryRef, Plan, PlanInput, Preview, Schedule, Step, StepAction, StepInput, Todo, Workspace } from './domain';
 
 const base = '/api/assistant';
 const planRoute = (key: string) => `${base}/plans/${key}`;
-const compose = async <T>(request: { purpose: 'plan' | 'note'; goal: string; minutes: number; step?: StepInput;
+const compose = async <T>(request: { purpose: 'plan' | 'note' | 'capture-note' | 'capture-todo'; goal: string; minutes: number; step?: StepInput;
   memories: MemoryRef[]; target_revision: string }, signal: AbortSignal) =>
-  (await apiClient.post<T>(base + '/compose', request, { signal, timeout: 95000 })).data;
+  (await apiClient.post<T>(base + '/compose', request, { signal, timeout: 95000, inlineError: true })).data;
 
 export const personalApi = {
   async read(signal: AbortSignal) {
@@ -21,6 +22,11 @@ export const personalApi = {
       (await apiClient.post<Memory>(base + '/memories', value)).data;
   },
   forget: (m: Memory) => apiClient.delete(base + '/memories/' + m.key, { params: { version: m.version } }),
+  arrange: (kind: EntryKind, goal: string, revision: string, signal: AbortSignal) =>
+    compose<Pick<Entry, 'title' | 'body'>>({
+      purpose: kind === 'todo' ? 'capture-todo' : 'capture-note', goal,
+      target_revision: revision, minutes: 60, memories: [],
+    }, signal),
   plan: (goal: string, minutes: number, memories: MemoryRef[], revision: string, signal: AbortSignal) =>
     compose<Draft>({ purpose: 'plan', goal, minutes, memories, target_revision: revision }, signal),
   note: (goal: string, minutes: number, step: StepInput, memories: MemoryRef[], revision: string, signal: AbortSignal) =>
@@ -40,7 +46,7 @@ export const personalApi = {
     (await apiClient.post<Plan>(planRoute(plan.key) + '/steps/' + step.position, {
       version: plan.version, task_stamp: step.task_stamp, ...action,
     })).data,
-  complete: (task: Todo) => apiClient.post(base + '/tasks/' + task.id + '/complete', { task_stamp: task.task_stamp }),
+  complete: (task: Pick<Todo, 'id' | 'task_stamp'>) => apiClient.post(base + '/tasks/' + task.id + '/complete', { task_stamp: task.task_stamp }, { inlineError: true }),
 };
 
 export function useAssistant(enabled: boolean) {

@@ -2,11 +2,13 @@ import React, { useState, useRef, useEffect, useCallback } from "react";
 import { MemoryPicker } from '../assistant/Memory';
 import { activeRefs, type Memory, type MemoryRef, type Prompt } from '../assistant/domain';
 import type { ModelTarget } from '../studio/Navigation';
-import type { Message } from "../lib/types";
+import type { AgentEvent, Message } from "../lib/types";
+import { readAction, shortcut, type QuickAction, type SavedEntry } from '../assistant/recordActions';
+import { LatestMatches, QuickRecords } from '../assistant/QuickRecords';
 import { readCitations, writeReceiptLabels } from '../lib/chat-payload';
 import { ChatMarkdown } from "./ChatMarkdown";
 import type { WebSocketConnectionStatus } from "../lib/websocket";
-import { CircleAlert, CheckCircle2, PencilLine, WifiOff, ArrowUp, History, Loader2, FileText, CheckSquare, MessageCircle, ArrowUpRight, Copy, Check, BookHeart, ListPlus, Plus, ShieldCheck, Wrench } from "lucide-react";
+import { CircleAlert, CheckCircle2, PencilLine, WifiOff, ArrowUp, History, Loader2, FileText, CheckSquare, MessageCircle, ArrowUpRight, Copy, Check, BookHeart, ListPlus, Plus, ShieldCheck, Wrench, Search, NotebookPen, ListChecks, ChevronRight } from "lucide-react";
 import { AppLogo } from './app-logo';
 import { Sky } from '../assistant/Sky';
 import { Button } from './ui/button';
@@ -29,14 +31,29 @@ interface ChatProps {
   conversationId?: string | null;
   onSelectConversation?: (conversationId: string) => void;
   conversationListKey?: number;
+  activity?: AgentEvent[];
+  now?: string;
+  refresh?: () => void;
+  approved?: (item: SavedEntry) => void;
+  records?: (tab: 'notes' | 'todos') => void;
 }
 
-function ReplyStatus() {
+const toolLabels: Record<string, string> = {
+  personal_search: '正在查找你的记录', personal_save: '正在保存到我的记录',
+  personal_finish: '正在更新待办', personal_preferences: '正在读取或更新偏好',
+  medical_search: '正在查找资料',
+};
+
+function ReplyStatus({ events = [] }: { events?: AgentEvent[] }) {
   const [waiting, setWaiting] = useState(false);
   useEffect(() => {
     const timer = window.setTimeout(() => setWaiting(true), 12000);
     return () => window.clearTimeout(timer);
   }, []);
+  const event = events.at(-1);
+  if (event?.type === 'handoff') return <span role="status">已选好工具，正在准备操作…</span>;
+  if (event?.type === 'tool_call') return <span role="status">{Object.hasOwn(toolLabels, event.content) ? toolLabels[event.content] : '正在调用工具'}…</span>;
+  if (event?.type === 'tool_output') return <span role="status">工具已返回，正在核对结果…</span>;
   return <span role="status">{waiting ? '仍在等待模型回复，你可以继续等待或停止本轮。' : '正在等待模型回复…'}</span>;
 }
 
@@ -56,11 +73,14 @@ function CopyReply({ value }: { value: string }) {
 
 export function Chat({
   target, textTarget, messages, remember, plan, prompt, memories = [], onSendMessage, isLoading, streamingResponse, onStop,
-  wsStatus = 'disconnected', conversationId, onSelectConversation, conversationListKey,
+  wsStatus = 'disconnected', conversationId, onSelectConversation, conversationListKey, activity, now, records, refresh, approved,
 }: ChatProps) {
   const { user } = useAppSelector(s => s.auth);
+  const pinned = useRef(true);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const [inputText, setInputText] = useState("");
+  const [quick, open] = useState<QuickAction>();
+  const [recordVersion, bump] = useState(0);
   const [selected, select] = useState<MemoryRef[]>([]);
   const lastPrompt = useRef<Prompt | undefined>(undefined);
   const [isComposing, setIsComposing] = useState(false);
@@ -70,9 +90,16 @@ export function Chat({
   const composer = useRef<HTMLTextAreaElement>(null);
   const [showConversationList, setShowConversationList] = useState(false);
 
-  useEffect(() => {
+  const scrollToEnd = useCallback(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "instant", block: "end" });
-  }, [messages, streamingResponse]);
+  }, []);
+  useEffect(() => {
+    pinned.current = true;
+    scrollToEnd();
+  }, [messages, scrollToEnd]);
+  useEffect(() => {
+    if (streamingResponse && pinned.current) scrollToEnd();
+  }, [streamingResponse, scrollToEnd]);
 
   useEffect(() => {
     if (!prompt || lastPrompt.current === prompt) return;
@@ -84,7 +111,10 @@ export function Chat({
   }, [prompt]);
 
   const handleSend = useCallback(() => {
-    if (!inputText.trim() || wsStatus !== 'connected' || isLoading) return;
+    if (!inputText.trim() || isLoading) return;
+    const action = !textOnly && shortcut(inputText);
+    if (action) { open(action); return; }
+    if (wsStatus !== 'connected') return;
     if (onSendMessage(inputText, textOnly ? 'text' : 'general', textOnly ? activeRefs(memories, selected) : [])) {
       setInputText(''); select([]);
     }
@@ -98,16 +128,19 @@ export function Chat({
   }, [handleSend, isComposing]);
 
   const connected = wsStatus === 'connected';
+  const quickCommand = !textOnly && !!shortcut(inputText);
+  function quickLaunch(kind: 'note' | 'todo' | 'search') {
+    const command = shortcut(inputText);
+    if (command?.kind === kind) { open(command); return; }
+    if (kind === 'search') open({ kind, phrase: inputText.trim().length <= 120 ? inputText.trim() : '' });
+    else open({ kind, text: inputText, fromComposer: true });
+  }
 
   const empty = !messages.length && !streamingResponse && !isLoading;
-  const prompts = textOnly ? [
+  const prompts = [
     { title: '拆解计划', text: '帮我把周末的读书计划分成三个步骤', icon: CheckSquare },
     { title: '整理思路', text: '我想准备一次简短的分享，请先问我三个问题', icon: FileText },
     { title: '聊聊近况', text: '今天我想随便聊一聊', icon: MessageCircle },
-  ] : [
-    { title: '整理待办', text: '帮我整理今天需要完成的事情', icon: CheckSquare },
-    { title: '记录灵感', text: '帮我把接下来的想法整理成笔记', icon: FileText },
-    { title: '聊聊近况', text: '我想记录一下最近的身体状况', icon: MessageCircle },
   ];
   function changeConversation(id: string) {
     select([]); onSelectConversation?.(id); setShowConversationList(false);
@@ -142,7 +175,10 @@ export function Chat({
           <h2>{textOnly ? '今天想聊些什么？' : '需要我帮你做什么？'}</h2>
           <p>{!textOnly ? '可以读写笔记、整理待办，也能帮你回顾健康记录。' :
             memories.some(m => m.enabled) ? '分享一个想法，或选几条记忆，让回答更贴合你。' : '告诉我最近在忙什么，我们一起理清思路。'}</p>
-        </div> : <div className="pa-thread scrollbar-thin">
+        </div> : <div className="pa-thread scrollbar-thin" onScroll={e => {
+          const box = e.currentTarget;
+          pinned.current = Math.abs(box.scrollTop) < 50;
+        }}>
         <div className="pa-transcript">
         {messages.map((msg, idx) => {
           if (msg.type === 'system') {
@@ -153,6 +189,11 @@ export function Chat({
                 <p>{msg.content}</p>
                 <p className="mt-1 text-xs">涉及保存或更正时，请先核对记录，以免重复操作。</p>
               </div>
+              {last?.type === 'user' && !isLoading && <div className="pa-recovery-actions">
+                <button onClick={() => open({ kind: 'note', text: last.content })}>改存笔记</button>
+                <button onClick={() => open({ kind: 'todo', text: last.content })}>改为待办</button>
+                <button onClick={() => open({ kind: 'search' })}>核对记录</button>
+              </div>}
               {last?.type === 'user' && <Button variant="outline" size="sm" disabled={!!inputText || isLoading || !connected}
                 title={inputText ? '请先处理输入框中的草稿' : '放回输入框，确认后手动发送'}
                 onClick={() => { setInputText(last.content); composer.current?.focus(); }}>
@@ -163,9 +204,12 @@ export function Chat({
           const isUser = msg.type === 'user';
           const citations = readCitations(msg.metadata?.citations);
           const receipts = writeReceiptLabels(msg.metadata?.write_receipts);
+          const links = Array.isArray(msg.metadata?.record_links)
+            ? msg.metadata.record_links.filter((key): key is string => typeof key === 'string' && /^[a-f0-9]{32}$/.test(key)) : [];
           const previous = messages[idx - 1];
+          const action = isUser ? undefined : readAction(msg.metadata?.record_action, previous?.type === 'user' ? previous.content : undefined);
           const aboutNotes = /笔记|备忘|待办|记下来|\bnotes?\b|\bto-?dos?\b/iu;
-          const unconfirmed = Array.isArray(msg.metadata?.write_receipts) && receipts.length === 0
+          const unconfirmed = !action && Array.isArray(msg.metadata?.write_receipts) && receipts.length === 0
             && (aboutNotes.test(msg.content) || (previous?.type === 'user' && aboutNotes.test(previous.content)));
           return (
             <div key={msg.id || idx} className={`flex mb-4 msg-enter ${isUser ? 'justify-end' : 'justify-start'}`} style={{ animationDelay: `${Math.min(idx * 30, 300)}ms` }}>
@@ -178,15 +222,26 @@ export function Chat({
                   : 'msg-ai'
               }`}>
                 <ChatMarkdown content={msg.content} />
-                {msg.content.trim() && <div className="pa-message-actions">
+                {msg.content.trim() && !action && !receipts.length && <div className="pa-message-actions">
                   <CopyReply value={msg.content} />
                   {remember && <button onClick={() => remember(msg.content)}><BookHeart size={14} />存为记忆</button>}
                   {plan && <button onClick={() => plan(msg.content)}><ListPlus size={14} />转成计划</button>}
+                  {!isUser && <button onClick={() => open({ kind: 'note', text: msg.content })}><NotebookPen size={14} />存为笔记</button>}
+                  {!isUser && <button onClick={() => open({ kind: 'todo', text: msg.content })}><CheckSquare size={14} />加为待办</button>}
                 </div>}
+                {action?.kind === 'search' && idx === messages.length - 1 &&
+                  <LatestMatches key={msg.id + '-' + recordVersion} loaded={scrollToEnd} action={action} now={now} open={focus => open({ ...action, focus })} />}
+                {action && <button className="pa-record-open" onClick={() => open(action)}>
+                  {action.kind === 'search' ? <><Search size={15} />查看查询结果</> :
+                    <><PencilLine size={15} />{action.kind === 'note' ? '核对笔记' : '核对待办'}</>}
+                  <ChevronRight size={14} /></button>}
                 {!isUser && receipts.length > 0 && (
-                  <div className="mt-3 flex items-center gap-2 border-t pt-2 text-xs text-primary">
+                  <div className="pa-confirmed">
                     <CheckCircle2 aria-hidden className="size-4 shrink-0" />
                     <span>系统回执 · {receipts.join('、')}</span>
+                    {links.map((key, n) => <button key={key} onClick={() => open({ kind: 'receipt', key })}>
+                      查看记录{links.length > 1 ? n + 1 : ''}<ChevronRight size={14} /></button>)}
+                    {!links.length && <button onClick={() => open({ kind: 'search', scope: receipts[0].includes('笔记') ? 'note' : 'todo' })}>核对记录<ChevronRight size={14} /></button>}
                   </div>
                 )}
                 {!isUser && unconfirmed && (
@@ -242,7 +297,7 @@ export function Chat({
             <div className="max-w-[78%] px-5 py-3 msg-ai">
               <div className="flex items-center gap-2 text-sm text-muted-foreground">
                 <Loader2 className="w-4 h-4 animate-spin text-primary" />
-                {onStop ? <ReplyStatus /> : '正在恢复会话…'}
+                {onStop ? <ReplyStatus events={activity} /> : '正在恢复会话…'}
               </div>
             </div>
           </div>
@@ -251,12 +306,18 @@ export function Chat({
         </div>
       </div>}
       <div className="pa-chat-base">
+        {!textOnly && <div className="pa-direct-tools" role="group" aria-label="个人快捷工具">
+          <button title="记笔记 · /笔记" onClick={() => quickLaunch('note')} disabled={isLoading}><NotebookPen />记笔记</button>
+          <button title="添加待办 · /待办" onClick={() => quickLaunch('todo')} disabled={isLoading}><ListChecks />加待办</button>
+          <button title="查找记录 · /查找" onClick={() => quickLaunch('search')}><Search />查记录</button>
+          <small><ShieldCheck size={14} />保存和查找无需模型</small>
+        </div>}
         <div className="pa-prompt">
           <textarea ref={composer} aria-label="聊天消息" rows={2}
-            placeholder={connected ? '给 Aide 发消息…' : '等待聊天服务连接…'} value={inputText}
+            placeholder={!textOnly ? '输入指令，或用 /笔记、/待办、/查找' : connected ? '给 Aide 发消息…' : '等待聊天服务连接…'} value={inputText}
             onChange={e => setInputText(e.target.value)} onKeyDown={handleKeyDown}
             onCompositionStart={() => setIsComposing(true)} onCompositionEnd={() => setIsComposing(false)}
-            disabled={!connected} />
+            disabled={!connected && textOnly} />
           {textOnly && <MemoryPicker items={memories} query={inputText} value={selected} change={select} disabled={isLoading} compact />}
           <div className="pa-between pa-chat-controls">
             {textTarget ? <div role="group" aria-label="对话模式" className="pa-modes">
@@ -269,22 +330,30 @@ export function Chat({
             </div> : <span className="pa-row pa-meta"><Wrench size={15} />工具助手</span>}
             <div className="pa-row"><small>Shift + Enter 换行</small>
               {onStop ? <button className="pa-send pa-stop" aria-label="停止生成" title="停止生成" onClick={onStop}><i /></button> :
-                <button className="pa-send" aria-label="发送消息" title="发送消息" disabled={!connected || !inputText.trim() || isLoading}
+                <button className="pa-send" aria-label="发送消息" title={quickCommand ? '打开快捷工具' : '发送消息'} disabled={(!connected && !quickCommand) || !inputText.trim() || isLoading}
                   onClick={handleSend}><ArrowUp size={21} /></button>}
             </div>
           </div>
         </div>
-        {empty && <div className="pa-icebreakers">
+        {empty && textOnly && <div className="pa-icebreakers">
           {prompts.map(({ title, text, icon: Icon }) => <button key={title} onClick={() => { setInputText(text); composer.current?.focus(); }} disabled={!connected}>
             <Icon size={16} />{title}<ArrowUpRight size={14} />
           </button>)}
         </div>}
         <div className="pa-model-privacy"><ShieldCheck size={14} /><span>
-          {activeTarget ? (textOnly ? '本轮消息、相关历史和所选记忆将发送至 ' : '本轮消息、相关历史和工具结果将发送至 ') + activeTarget.origin
+          {activeTarget ? (textOnly ? '本轮消息、相关历史和所选记忆将发送至 ' : '快捷操作由 Aide 直接处理。其他请求和相关上下文会发送至 ') + activeTarget.origin
             : '消息会发送到已配置的模型服务'}。请勿输入敏感信息。</span></div>
       </div>
       </div>
 
+      {quick && <QuickRecords action={quick} now={now} target={textTarget ?? target} close={() => open(undefined)}
+        records={tab => { open(undefined); records?.(tab); }}
+        saved={item => {
+          if ('requestKey' in quick && quick.requestKey && quick.requestKey === item.key) approved?.(item);
+          if ('fromComposer' in quick && quick.fromComposer && quick.kind !== 'search') setInputText('');
+          bump(n => n + 1);
+          refresh?.();
+        }} />}
       {/* Conversation List Drawer */}
       <ConversationList
         isOpen={showConversationList}

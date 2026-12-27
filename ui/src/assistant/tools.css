@@ -1,0 +1,95 @@
+/* Interactive record actions stay separate from generated Markdown. */
+.pa-direct-tools, .pa-direct-tools button, .pa-direct-tools small, .pa-direct-hint,
+.pa-confirmed, .pa-confirmed button, .pa-recovery-actions, .pa-scopes { display: flex; align-items: center; }
+.pa-direct-tools { gap: 8px; margin: 0 2px 11px; flex-wrap: wrap; }
+.pa-direct-tools button {
+  gap: 7px; padding: 7px 13px; min-height: 36px; font-size: 13px; font-weight: 550;
+  background: white; border: 1px solid var(--a-line, #dce4f1); border-radius: 11px; color: #2c4164;
+  box-shadow: 0 2px 3px #2b416507; cursor: pointer;
+}
+.pa-direct-tools button > svg { width: 16px; height: 16px; color: #3e61d8; }
+.pa-direct-tools button:first-child > svg { color: #7654ba; }
+.pa-direct-tools button:last-of-type > svg { color: #077769; }
+.pa-direct-tools button:hover:not(:disabled) { border-color: #a2b9fd; background: #f5f8ff; }
+.pa-direct-tools small { margin-left: auto; gap: 6px; color: var(--a-muted); font-size: 12px; }
+.pa-direct-hint { gap: 7px; flex-wrap: wrap; line-height: 1.6; color: #516482; font-size: 13px; }
+.pa-direct-hint svg { flex-shrink: 0; }
+.pa-direct-hint button { margin-left: auto; }
+.pa-direct-search { display: flex; position: relative; align-items: center; }
+.pa-direct-search svg { position: absolute; left: 14px; color: var(--a-muted); }
+.pa-direct-search input.pa-field { padding-inline-start: 40px; }
+.pa-scopes { gap: 5px; flex-wrap: wrap; }
+.pa-scopes button { color: #556785; padding: 7px 13px; border-radius: 9px; font-size: 13px; cursor: pointer; }
+.pa-scopes button[aria-pressed=true] { background: #eaf0ff; color: #234bc9; font-weight: 600; }
+.pa-scopes button:hover { background: #f0f4fd; }
+.pa-direct-list { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.pa-direct-list details { border-top: 1px solid #e3eaf4; }
+.pa-direct-list details:last-child { border-bottom: 1px solid #e3eaf4; }
+.pa-direct-list summary {
+  display: grid; grid-template-columns: auto 1fr auto; gap: 12px; list-style: none; cursor: pointer; align-items: center;
+  padding: 13px 3px; border-radius: 8px;
+}
+.pa-direct-list summary:hover { background: #f6f8ff; }
+.pa-direct-list summary::-webkit-details-marker { display: none; }
+.pa-direct-list summary > span { min-width: 0; }
+.pa-direct-list summary strong, .pa-direct-list summary small { display: block; overflow-wrap: anywhere; }
+.pa-direct-list summary small { margin-top: 4px; font-size: 12px; color: var(--a-muted); }
+.pa-direct-list summary strong { font-size: 14px; color: var(--a-ink); font-weight: 600; line-height: 1.6; }
+.pa-direct-list summary > svg { color: #627494; }
+.pa-direct-list details[open] summary > svg { transform: rotate(180deg); }
+.pa-direct-list details > div {
+  white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; color: var(--a-copy); background: #f5f8fd;
+  border-radius: 12px; margin: 0 0 13px; padding: 15px; line-height: 1.75; max-height: 42dvh; overflow-y: auto;
+}
+.pa-entry-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 11px; background: #eef3ff; color: #2855d5; }
+.pa-entry-icon[data-note=true] { background: #f3effd; color: #7651be; }
+.pa-confirmed {
+  flex-wrap: wrap; margin-top: 12px; padding: 9px 11px; gap: 7px; color: #11694e; background: #edf9f4; border-radius: 11px;
+  font-weight: 550; font-size: 13px; line-height: 1.55;
+}
+.pa-confirmed button { font-size: 12px; font-weight: 600; margin-left: auto; cursor: pointer; padding-block: 3px; }
+.pa-confirmed button:hover, .pa-recovery-actions button:hover { text-decoration: underline; }
+.pa-recovery-actions { flex-wrap: wrap; flex-basis: 100%; gap: 8px 16px; }
+.pa-recovery-actions button { color: #264dc4; font-weight: 550; font-size: 13px; cursor: pointer; }
+.pa-chat .pa-message-actions { flex-wrap: wrap; }
+@container (max-width: 600px) {
+  .pa-direct-tools { gap: 6px; flex-wrap: nowrap; margin-bottom: 8px; margin-inline: 0; }
+  .pa-direct-tools button { justify-content: center; flex: 1; font-size: 12px; padding-inline: 3px; gap: 4px; }
+  .pa-direct-tools small { display: none; }
+  .pa-chat .pa-message-actions { gap: 2px 12px; }
+}
+@media (max-width: 500px) {
+  .pa-scopes button { padding-inline: clamp(4px, 2vw, 9px); }
+  .pa-direct-list summary { gap: 9px; }
+  .pa-direct-list details > div { max-height: none; }
+}
+
+.pa-arrange { padding: 10px 13px; background: #f1f5ff; color: #3655a3; border-radius: 13px; }
+.pa-arrange small { display: block; font-size: 12px; color: #526483; line-height: 1.6; margin-top: 4px; overflow-wrap: anywhere; }
+.pa-arrange .pa-plain { color: #244cc6; font-weight: 600; }
+.pa-arrange .pa-plain:disabled { cursor: default; color: #627493; }
+.pa-record-open {
+  display: inline-flex; gap: 6px; padding: 6px 12px; border: 1px solid #cddbfb; border-radius: 10px;
+  background: #eef4ff; color: #224abb; align-items: center; font-size: 13px; margin-top: 9px; cursor: pointer;
+}
+.pa-record-open:hover { background: #e0ebff; }
+
+.pa-periods { margin-top: -10px; border-top: 1px solid #e3eaf4; padding-top: 9px; }
+.pa-periods button { padding: 4px 8px; font-size: 12px; }
+.pa-record-task { margin: 4px 0 10px; }
+.pa-direct-list details > div.pa-record-task { padding: 0; margin: 0 0 8px; background: transparent; }
+.pa-latest-matches {
+  display: grid; margin-top: 11px; width: min(100%, 460px); text-align: left; cursor: pointer;
+  border: 1px solid #dde5f2; border-radius: 14px; overflow: hidden; background: #fff;
+}
+.pa-latest-matches > button:hover { background: #f6f9ff; }
+.pa-latest-matches > button:focus-visible { outline: 2px solid #315eed; outline-offset: -3px; border-radius: 10px; }
+.pa-latest-matches > button { text-align: left; color: #526b95; cursor: pointer; display: flex; align-items: center; gap: 10px; padding: 10px 14px; min-width: 0; }
+.pa-latest-matches > button + button { border-top: 1px solid #e7edf6; }
+.pa-latest-matches > button > span:nth-child(2) { flex: 1; min-width: 0; }
+.pa-latest-matches strong, .pa-latest-matches small { display: block; line-height: 1.6; }
+.pa-latest-matches strong { color: var(--a-ink); font-size: 14px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pa-latest-matches small { font-size: 12px; color: #536787; }
+.pa-chat .pa-confirmed { justify-content: flex-start; column-gap: 8px; }
+.pa-chat .pa-confirmed button { margin-left: auto; padding-left: 8px; }
+.pa-direct-hint { overflow-wrap: anywhere; }

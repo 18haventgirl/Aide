@@ -62,8 +62,10 @@
 .pa-icebreakers button:nth-child(2) svg:first-child { color: #765aba; }
 .pa-icebreakers button:nth-child(3) svg:first-child { color: #15846f; }
 .pa-icebreakers button svg:last-child { color: #8091a8; }
-.pa-thread { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 30px 0 12px; }
-.pa-transcript { width: min(848px, calc(100% - 74px)); margin-inline: auto; }
+/* One chronologically ordered transcript. Anchor its end through keyboard and
+   viewport resizes without reversing message order for assistive technology. */
+.pa-thread { display: flex; flex-direction: column-reverse; flex: 1; min-height: 0; overflow-anchor: none; overflow-y: auto; overscroll-behavior: contain; padding: 30px 0 12px; }
+.pa-transcript { flex: none; min-height: 100%; width: min(848px, calc(100% - 74px)); margin-inline: auto; }
 .pa-chat :is(.msg-user, .msg-ai, .msg-streaming) { min-width: 0; color: var(--a-ink); border: 0; line-height: 1.85; }
 .pa-chat :is(.msg-ai, .msg-streaming) { padding: 4px 0 6px; background: transparent; border-radius: 0; }
 .pa-chat .msg-user { padding: 14px 18px 10px; background: #f0f4fc; border-radius: 18px 18px 6px 18px; }

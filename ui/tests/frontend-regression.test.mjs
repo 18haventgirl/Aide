@@ -24,6 +24,7 @@ const built = buildSync({
       export * from './src/services/apiService';
       export * from './src/lib/api-errors';
       export * from './src/lib/chat-payload';
+      export * from './src/assistant/recordActions';
       export * from './src/lib/websocket';
       export { AuthManager } from './src/lib/auth';
       export * from './src/store/slices/authSlice';
@@ -385,4 +386,50 @@ test('cookie sessions restore a hint without persisting a bearer', async () => {
   assert.equal(storage.get('auth_token'), undefined);
   assert.equal(app.AuthManager.getAuthState().isAuthenticated, true);
   app.AuthManager.clearAuth();
+});
+
+test('explicit shortcuts preserve drafts and never turn arbitrary slashes into writes', () => {
+  assert.deepEqual(app.shortcut('/笔记 周会'), { kind: 'note', text: '周会', fromComposer: true });
+  assert.deepEqual(app.shortcut('/TODO：回访'), { kind: 'todo', text: '回访', fromComposer: true });
+  assert.deepEqual(app.shortcut('/find 100%'), { kind: 'search', phrase: '100%', fromComposer: true });
+  assert.equal(app.shortcut('/notebook 新建'), undefined);
+  assert.equal(app.shortcut('请解释 /todo'), undefined);
+  const entry = app.draftFrom('note', '帮我保存一条笔记，标题是项目进度，正文是完成了第一版');
+  assert.equal(entry.title, '项目进度');
+  assert.equal(entry.body, '完成了第一版');
+  assert.equal(app.draftFrom('todo', '创建待办').title, '');
+  assert.equal(app.draftFrom('todo', '出发，低优先级').priority, 'low');
+});
+
+test('record time suggestions use the account calendar and abstain on ambiguous dates', () => {
+  const reference = '2026-12-27T23:58:00';
+  for (const [input, output] of [
+    ['明天下午三点半', '2026-12-28T15:30'], ['下周日早上八点', '2027-01-03T08:00'],
+    ['2028-02-29 17:25', '2028-02-29T17:25'], ['今天上午十点', '2026-12-27T10:00'],
+    ['后天中午十二点', '2026-12-29T12:00'], ['明天下午', null], ['明天3点', null],
+    ['明天 24:65', null], ['2027-02-29 10:00', null], ['明天10:00 后天11:00', null],
+  ]) assert.equal(app.suggestedDue(input, reference), output, input);
+  assert.equal(app.suggestedDue('明天上午十点'), null);
+});
+
+test('record cards require a recognized action and opaque owner-bound links', () => {
+  const key = '7'.repeat(32);
+  const payload = app.parseChatResponse({ final_response: {
+    record_links: ['../others', {}, 7, key], record_action: { kind: 'search', phrase: '开会', scope: 'pending', period: 'today' },
+  } }).final_response;
+  assert.deepEqual(payload.record_links, [key]);
+  assert.deepEqual(app.readAction(payload.record_action), payload.record_action);
+  assert.equal(app.readAction({ kind: 'note', key }, '记录').text, '记录');
+  assert.equal(app.readAction({ kind: 'note', key }, undefined), undefined);
+  assert.equal(app.readAction({ kind: 'todo', key: 'other' }, '记录'), undefined);
+  assert.equal(app.readAction({ kind: 'search', phrase: 'x', scope: 'admin' }), undefined);
+  const done = { kind: 'search', scope: 'done', phrase: '', period: 'today' };
+  assert.deepEqual(app.readAction(done), done);
+  for (const period of ['finished_today', 'finished_yesterday']) {
+    assert.deepEqual(app.readAction({ ...done, period }), { ...done, period });
+    assert.equal(app.readAction({ ...done, period, scope: 'pending' }), undefined);
+  }
+  assert.equal(app.readAction({ ...done, period: 'overdue' }), undefined);
+  assert.equal(app.readAction('{"kind":"note"}'), undefined);
+  assert.equal(app.readAction({ kind: 'delete', key }), undefined);
 });

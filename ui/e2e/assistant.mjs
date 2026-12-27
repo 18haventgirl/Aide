@@ -113,9 +113,12 @@ try {
   const restored = await reopening;
   assert.deepEqual(sockets, [socket.url(), socket.url()]);
   await receipt.waitFor();
-  await answer.nth(3).waitFor();
+  // Three plain answers and one server-authored confirmation must survive reload.
+  await page.getByText('笔记已写入我的记录。', { exact: true }).waitFor();
+  await button('查看记录').waitFor();
   assert.equal(await plain.getAttribute('aria-pressed'), 'true');
-  assert.equal(await answer.count(), 4);
+  assert.equal(await answer.count(), 3);
+  assert.equal(await page.getByText('笔记已写入我的记录。', { exact: true }).count(), 1);
   assert.equal(await receipt.count(), 1);
   assert.equal(await edit.count(), 2);
   await edit.last().click();

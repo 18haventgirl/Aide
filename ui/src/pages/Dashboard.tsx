@@ -291,7 +291,7 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
             const final = aiMsgs[aiMsgs.length - 1];
             return [...prev, {
               ...final, content: aiMsgs.map(item => item.content).join('\n'),
-              metadata: { ...final.metadata, write_receipts: r.write_receipts },
+              metadata: { ...final.metadata, write_receipts: r.write_receipts, record_links: r.record_links, record_action: r.record_action },
             }];
           }
           return newMsgs;
@@ -372,6 +372,7 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
       return false;
     }
     turnPending.current = true;
+    setEvents([]);
     setIsLoading(true); setStreamingResponse('');
     setMessages(prev => [...prev, {
       id: 'user-' + Date.now(), content: content.trim(),
@@ -420,7 +421,14 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
             planKey={planKey} view={key => { selectPlan(key); setWorkspace('plans'); }} />
           {chatEnabled && <div className={`${workspace === 'chat' ? 'flex' : 'hidden'} min-h-0 flex-1 flex-col`}>
             {wsError && <p role="alert" className="a-warning">{wsError}</p>}
-            <Chat prompt={prompt} memories={assistant.data?.memories}
+            <Chat prompt={prompt} memories={assistant.data?.memories} activity={events} now={assistant.data?.now}
+              records={tab => selectWorkspace('personal', tab)} refresh={refreshAssistant}
+              approved={item => setMessages(rows => rows.map(message => {
+                const review = message.metadata?.record_action;
+                if (!item.key || !review || typeof review !== 'object' || !('key' in review) || review.key !== item.key) return message;
+                return { ...message, content: (item.kind === 'todo' ? '待办' : '笔记') + '已确认保存。',
+                  metadata: { ...message.metadata, record_action: undefined, record_links: [item.key], write_receipts: [item.kind + '_saved'] } };
+              }))}
               remember={initial => edit({ kind: 'memory', initial, source: 'chat' })}
               plan={initial => edit({ kind: 'plan', initial })} target={capabilities?.chatTarget} textTarget={capabilities?.textChatTarget} messages={messages} onSendMessage={handleSendMessage} isLoading={isLoading || isRestoring}
               onStop={isLoading ? () => getWebSocketService()?.send({ type: 'cancel_chat', content: '' }) : undefined}

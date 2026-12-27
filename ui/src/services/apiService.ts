@@ -46,6 +46,13 @@ export function setAuthFailureHandler(handler: (() => void) | null) {
   authFailureHandler = handler;
 }
 
+// Inline recovery controls replace duplicate global error notifications.
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    inlineError?: boolean;
+  }
+}
+
 // 创建axios实例
 const apiClient: AxiosInstance = axios.create({
   baseURL: '', // 始终使用相对路径，因为前端现在通过后端服务器提供
@@ -71,7 +78,7 @@ apiClient.interceptors.response.use(
     const data = response.data;
     if (isRecord(data) && data.success === false) {
       if (data.code === 1003 || data.code === 1004) authFailureHandler?.();
-      else globalErrorHandler?.(responseErrorMessage(data) || '操作失败');
+      else if (!response.config?.inlineError) globalErrorHandler?.(responseErrorMessage(data) || '操作失败');
     }
     return response;
   },
@@ -82,7 +89,7 @@ apiClient.interceptors.response.use(
     if (status === 401 || code === 1003 || code === 1004) {
       if (url !== API_ENDPOINTS.AUTH.REFRESH && url !== API_ENDPOINTS.AUTH.LOGIN &&
           url !== API_ENDPOINTS.AUTH.LOGOUT) authFailureHandler?.();
-    } else if (url !== API_ENDPOINTS.AUTH.LOGIN) globalErrorHandler?.(message);
+    } else if (url !== API_ENDPOINTS.AUTH.LOGIN && !error.config?.inlineError) globalErrorHandler?.(message);
     return Promise.reject(error);
   },
 );
