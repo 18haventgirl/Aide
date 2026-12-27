@@ -42,6 +42,32 @@ jobs:
           python build_evidence_demo.py --check
           PYTHONPATH=tests python -m unittest -v test_sessions test_evidence_studio test_health_record_api test_health_memory test_medical_parser test_conversation_deletion
 
+  assistant:
+    name: Agent SDK, ownership and MCP transports
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+      - name: Install optional assistant dependencies without model weights
+        run: |
+          python -m pip install -r backend/requirements-assistant.txt -r backend/requirements-test.txt
+          python -m pip check
+      - name: Run extended regression suite with local data only
+        working-directory: backend
+        run: |
+          SQLITE_PATH="$RUNNER_TEMP/test.sqlite" CHROMA_PERSIST_DIR="$RUNNER_TEMP/vectors" python -m unittest discover -s tests -p 'test_*.py' -v
+      - name: Exercise SDK streaming, cancellation, handoffs and tool calls on loopback
+        run: |
+          python scripts/smoke_agents.py
+          python scripts/smoke_agents.py --external
+
   browser:
     name: Web, OCR and browser workflows
     runs-on: ubuntu-24.04

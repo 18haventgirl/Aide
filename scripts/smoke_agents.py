@@ -1,0 +1,218 @@
+"""Exercise the actual Agents SDK, MCP transport, WebSockets and DB on loopback.
+
+Only the upstream chat-completions provider is a deterministic fixture. No
+provider credentials, paid requests or clinical records are needed. Run with
+the optional requirements-assistant.txt environment.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+from contextlib import asynccontextmanager
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import sys
+import tempfile
+import time
+
+import httpx
+import uvicorn
+from fastapi import FastAPI, Request
+from fastapi.responses import StreamingResponse
+from websockets.asyncio.client import connect
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "backend"), str(ROOT / "backend/mcp-serve")]
+provider = FastAPI()
+observed = []
+requests = []
+blocked = asyncio.Event()
+
+
+@asynccontextmanager
+async def serving(app):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        server = uvicorn.Server(uvicorn.Config(app, log_level="warning", access_log=False, ws="websockets-sansio"))
+        task = asyncio.create_task(server.serve(sockets=[sock]))
+        try:
+            async with asyncio.timeout(20):
+                while not server.started:
+                    if task.done():
+                        await task
+                        raise RuntimeError("Service startup failed")
+                    await asyncio.sleep(.02)
+            yield f"http://127.0.0.1:{sock.getsockname()[1]}"
+        finally:
+            server.should_exit = True
+            await asyncio.wait_for(task, timeout=15)
+
+
+@provider.post("/v1/chat/completions")
+async def completion(request: Request):
+    payload = await request.json()
+    tools = [tool["function"]["name"] for tool in payload.get("tools", [])]
+    assert "fixture-owner" not in str(payload["messages"]), "Identity leaked to provider"
+    observed.append(tools)
+    requests.append(payload["messages"])
+    meta = {"model": payload["model"], "created": int(time.time()), "id": "chatcmpl-fixture"}
+    if not payload.get("stream"):
+        return {**meta, "object": "chat.completion", "choices": [{"index": 0, "finish_reason": "stop",
+                "message": {"role": "assistant", "content": "测试会话"}}]}
+
+    def chunk(delta, finish=None):
+        choice = {"index": 0, "delta": delta, "finish_reason": finish}
+        return "data: " + json.dumps({**meta, "object": "chat.completion.chunk", "choices": [choice]}) + "\n\n"
+
+    async def body():
+        yield chunk({"role": "assistant", "content": ""})
+        def tool_call(name, arguments):
+            return chunk({"tool_calls": [{
+                "index": 0, "id": "call-" + str(len(requests)), "type": "function",
+                "function": {"name": name, "arguments": json.dumps(arguments)},
+            }]})
+
+        latest = payload["messages"][-1]
+        if "medical-boundary-test" in str(latest) and latest["role"] == "user":
+            assert "medical_search" in tools and not any(t.startswith("news_") for t in tools)
+            yield tool_call("medical_search", {"query": "sensitive-fixture-query", "audience": "unsupported"})
+        elif "save-fixture-note" in str(latest) and latest["role"] == "user":
+            assert "transfer_to_personal_assistant_agent" in tools
+            yield tool_call("transfer_to_personal_assistant_agent", {})
+        elif ("personal_save" in tools and latest["role"] == "tool" and
+              not any(row.get("type") == "function" or "personal_save" in str(row.get("tool_calls", ""))
+                      for row in payload["messages"])):
+            yield tool_call("personal_save", {"kind": "note", "title": "Aide smoke", "body": "owner-only-fixture"})
+        else:
+            if "hold-for-stop" in str(latest):
+                blocked.set()
+                await asyncio.sleep(8)
+            yield chunk({"content": "虚构测试"})
+            yield chunk({"content": "回复完成"})
+            yield chunk({}, "stop")
+            yield "data: [DONE]\n\n"
+            return
+        yield chunk({}, "tool_calls")
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(body(), media_type="text/event-stream")
+
+
+async def until(ws, expected):
+    async with asyncio.timeout(25):
+        while True:
+            message = json.loads(await ws.recv())
+            if expected(message):
+                return message
+            if message["type"] in {"error", "ai_error", "auth_error"}:
+                raise AssertionError("Unexpected WS event: " + message["type"])
+
+
+async def exercise(base, auth_service):
+    user, password = "fixture-owner", secrets.token_urlsafe()
+    auth_service.create_account(user, password)
+    async with httpx.AsyncClient(base_url=base, trust_env=False) as http:
+        session = await http.post("/api/auth/login", json={"username": user, "password": password})
+        session.raise_for_status()
+        credentials = session.json()["data"]
+        headers = {"Authorization": "Bearer " + credentials["access_token"]}
+        url = base.replace("http://", "ws://") + "/ws"
+        async with connect(url, additional_headers=headers, origin=base, proxy=None, open_timeout=30) as ws:
+            await until(ws, lambda event: event["type"] == "connect")
+            await ws.send(json.dumps({"type": "chat", "content": "仅供测试的问候", "metadata": {"mode": "general"}}))
+            for delta in ["虚构测试", "回复完成"]:
+                event = await until(ws, lambda msg: msg["type"] == "ai_response" and msg["content"].get("type") == "text_delta")
+                assert event["content"]["delta"] == delta
+                assert "context" not in event["content"] and "raw_response" not in event["content"]
+            result = await until(ws, lambda msg: msg["type"] == "ai_response" and msg["content"].get("type") == "completion")
+            final = result["content"]["final_response"]
+            assert not final.get("is_error"), final.get("error_message")
+            assert "虚构测试回复完成" in str(final["messages"]), "Missing assembled content"
+            assert any("consult_news_agent" in tools for tools in observed)
+            cid = final["conversation_id"]
+            history = await http.get("/api/conversations/" + cid + "/messages", headers=headers)
+            history.raise_for_status()
+            assert history.text.count("虚构测试回复完成") == 1, "Completion must follow one committed reply"
+            await ws.send(json.dumps({"type": "chat", "content": "hold-for-stop", "metadata": {"conversation_id": cid}}))
+            await asyncio.wait_for(blocked.wait(), timeout=12)
+            assert len(requests) == 2, "Titles should not need a second inference"
+            assert [(row["role"], row["content"]) for row in requests[-1][-3:]] == [
+                ("user", "仅供测试的问候"), ("assistant", "虚构测试回复完成"), ("user", "hold-for-stop"),
+            ], "Lost or duplicated context"
+            await ws.send(json.dumps({"type": "cancel_chat", "content": ""}))
+            stopped = await until(ws, lambda msg: msg["type"] == "ai_error")
+            assert "停止" in stopped["content"]["error"]
+            await ws.send(json.dumps({"type": "chat", "content": "再次测试", "metadata": {"conversation_id": cid}}))
+            await until(ws, lambda msg: msg["type"] == "ai_response" and msg["content"].get("type") == "completion")
+            history = await http.get("/api/conversations/" + cid + "/messages", headers=headers)
+            assert history.text.count("虚构测试回复完成") == 2
+            await ws.send(json.dumps({"type": "chat", "content": "medical-boundary-test", "metadata": {"mode": "medical"}}))
+            result = await until(ws, lambda msg: msg["type"] == "ai_response" and msg["content"].get("type") == "completion")
+            final = result["content"]["final_response"]
+            assert final["knowledge_status"] == "not_covered", final.get("knowledge_status")
+            assert "sensitive-fixture-query" not in str(final)
+            assert any(event["content"] == "medical_search" for event in final["events"])
+            coverage = await http.get("/api/conversations/" + final["conversation_id"] + "/messages", headers=headers)
+            coverage.raise_for_status()
+            assert "not_covered" in coverage.text and "sensitive-fixture-query" not in coverage.text
+
+            await ws.send(json.dumps({"type": "chat", "content": "save-fixture-note"}))
+            result = await until(ws, lambda msg: msg["type"] == "ai_response" and msg["content"].get("type") == "completion")
+            final = result["content"]["final_response"]
+            assert final["current_agent"] == "Personal Assistant Agent"
+            assert {"handoff", "tool_call", "tool_output"} <= {event["type"] for event in final["events"]}
+            assert "owner-only-fixture" not in str(final["events"])
+            user_id = credentials["user_info"]["user_id"]
+            notes = await http.get(f"/api/notes/{user_id}", headers=headers)
+            notes.raise_for_status()
+            assert "owner-only-fixture" in notes.text, "Personal tool did not persist the note"
+            print("PASS  Medical scope result, agent handoff and owner-bound private write.")
+            assert (await http.post("/api/auth/logout", headers=headers)).status_code == 200
+            await ws.send(json.dumps({"type": "chat", "content": "revoked-session"}))
+            await asyncio.wait_for(ws.wait_closed(), timeout=5)
+            assert ws.close_code == 4001
+    print("PASS  Agent stream, persisted history, cancellation and session revocation.")
+
+
+async def run(tmp: Path, external: bool):
+    async with serving(provider) as mock:
+        os.environ.update(PYTHON_DOTENV_DISABLED="1", NODE_ENV="test", SQLITE_PATH=str(tmp / "agent.sqlite"),
+                          AIDE_ENABLE_AGENTS="true", AIDE_MODEL_ADAPTER="openai", AIDE_EXTERNAL_MCP=str(external).lower(), AIDE_PUBLIC_ORIGIN="",
+                          AIDE_PARSER_MODE="local", MEDICAL_WARMUP="false", MEDICAL_USE_RERANKER="false",
+                          CHROMA_PERSIST_DIR=str(tmp / "vectors"), CHROMA_CLIENT_MODE="local",
+                          NOTES_LOCAL_SEARCH="false", AIDE_ENABLE_NOTE_EMBEDDINGS="false",
+                          OPENAI_API_KEY="synthetic-loopback-only", OPENAI_CHAT_MODEL="openai/gpt-4o-mini",
+                          OPENAI_API_BASE_URL=mock + "/v1", OPENAI_BASE_URL=mock + "/v1", DB_TYPE="sqlite",
+                          OPENAI_AGENTS_DISABLE_TRACING="1", LITELLM_LOCAL_MODEL_COST_MAP="True",
+                          NO_PROXY="localhost,127.0.0.1", HF_HUB_OFFLINE="1", ANONYMIZED_TELEMETRY="False",
+                          FASTMCP_CHECK_FOR_UPDATES="off")
+        from main import app
+        from core.auth_core import auth_service
+        if not external:
+            async with serving(app) as base:
+                await exercise(base, auth_service)
+            return
+        from mcp_server import create_mcp_server
+        from fastmcp import Client
+        tools = await create_mcp_server()
+        async with serving(tools.http_app(path="/mcp", stateless_http=True)) as gateway:
+            os.environ["AIDE_MCP_SERVER_URL"] = gateway + "/mcp"
+            async with Client(os.environ["AIDE_MCP_SERVER_URL"]) as client:
+                public = {tool.name for tool in await client.list_tools()}
+                assert "medical_search" in public
+                assert {name.split("_")[0] for name in public} == {"weather", "recipe", "news", "medical"}
+                assert {name for name in public if name.startswith("medical_")} == {"medical_search"}
+                print(f"PASS  MCP transport and {len(public)} public tools.")
+            async with serving(app) as base:
+                await exercise(base, auth_service)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--external", action="store_true", help="Test HTTP instead of the in-process MCP transport")
+    options = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="aide-transport-") as directory:
+        asyncio.run(run(Path(directory), options.external))
