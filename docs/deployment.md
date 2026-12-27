@@ -125,6 +125,27 @@ curl -fsS http://127.0.0.1:8011/api/health
 
 文档解析完成会持久化草稿和提取原文，确认后才计入档案。服务器不将上传二进制作为原件库长期留存。版本历史、备份和先前导出的文件可能仍有更正或删除前的内容。使用真实资料前，请制定明确的留存、清理和授权规则。
 
+### 单独运行智能对话
+
+请在源码仓库根目录执行，使用 Python 3.11、Node.js 24.14+ 和 npm。准备一个支持 Chat Completions、流式输出和函数调用的模型。以下以 PowerShell 为例。首次执行 `create` 会准备核心环境和缺失的前端产物，随后提示设置本地登录密码。登录密码与模型密钥分开管理。
+
+```powershell
+py -3.11 scripts/aide.py create alex --data-dir data/assistant
+py -3.11 -m venv .venv-assistant
+.\.venv-assistant\Scripts\python.exe -m pip install -r backend/requirements-assistant.txt
+.\.venv-assistant\Scripts\python.exe -m pip check
+.\.venv-assistant\Scripts\python.exe scripts/assistant.py --endpoint https://gateway.example/v1 --model your-model --ask-key
+```
+
+将示例地址和模型替换为自己账户中可用的值。命令先显示目标站点和模型，再提示隐藏输入 API 密钥。也可将 `OPENAI_API_BASE_URL`、`OPENAI_CHAT_MODEL` 和 `OPENAI_API_KEY` 注入服务进程，直接执行 `python scripts/assistant.py`。启动器不自动加载 `.env`，不接受在 URL 中放入凭据。重新启动只需执行最后一条启动命令。更新源码后可在 `ui/` 下执行 `npm ci` 和 `npm run build` 重建页面。
+
+访问 [本机登录页](http://127.0.0.1:8010/login)，用刚才设置的账号登录，打开「智能对话」。窄屏从「更多」进入。首次可以用虚构的代号验证一次问答、刷新后追问，再尝试把一句话保存成笔记。按 Ctrl+C 停止服务。数据默认保存在 `data/assistant/`，备份、重置密码或更改目录时应指定同一个 `--data-dir`。请勿将身份信息或真实病历用于联调。
+
+- 该入口只监听 `127.0.0.1`，使用独立 SQLite 数据库和进程内工具，禁止外部模型解析文档、模型追踪和本地向量模型预热。聊天仍会把消息、相关历史与工具结果发送至所选服务。天气、新闻等工具可能访问第三方，部分需要额外授权。
+- 保存笔记、保存待办和勾选待办完成时，以模型回复下方的「系统回执」和对应列表为准。服务器仅在账号绑定的工具成功时记录回执，模型单纯回复“已经保存”不会生成回执。
+- 发送失败或停止时，可以点「重新编辑」将原消息放回空输入框，再手动发送。系统保留已写入的提问，后续模型上下文只带完整问答和当前提问。停止无法撤销已执行的工具操作，重试前请先核对笔记、待办等记录。
+- 对话适配器不跟随上游重定向，也不自动重试计费请求。一次对话可能包含多次工具调用与模型请求。密钥更换后需要重启进程。可按[对话回归说明](quality.md#真实网关的可选验证)分别检查测试上游和真实网关。
+
 ### 启动独立的扩展环境
 
 在仓库根目录构建前端，然后进入 `backend/`。以下为 POSIX shell 例子，Windows 可用相应虚拟环境下的 `Scripts\python.exe`。为扩展环境指定全新的数据目录。

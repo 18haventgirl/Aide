@@ -48,7 +48,7 @@ React 19 · TypeScript · Web Worker · FastAPI · SQLite · Agents SDK · MCP �
 
 ### 哪些测试使用了真实组件？
 
-文件解码、OCR、浏览器 PDF 渲染、SQLite、WebSocket、Agent SDK、MCP 和 HTTPS 反向代理都实际运行。外部模型上游由本机测试程序返回确定响应，便于重放工具交接、取消和错误场景。真实模型质量、线上成本和并发容量需要单独评估。
+文件解码、OCR、浏览器 PDF 渲染、SQLite、WebSocket、Agent SDK、MCP 和 HTTPS 反向代理都实际运行。持续集成用本机测试上游重放工具交接、取消和错误场景。另用[真实网关抽测](quality.md#真实网关的可选验证)检查多轮记忆、工具事件与数据库写入。模型可能只输出文字却没有保存，界面上的系统回执来自账号绑定的工具。长期可用性、模型质量、线上成本和并发容量需要单独评估。
 
 ### 怎样解释“30/30”才严谨？
 
