@@ -4,7 +4,7 @@ import sample from '../src/studio/demo.json' with { type: 'json' };
 import { evaluate } from '../eval/evaluate.mjs';
 import { verifyCalendar } from '../eval/calendar.mjs';
 import { allCitations, citationKey, compareFields, getFact, displayFact } from '../src/studio/model.ts';
-import { suggestPins, resolvePins, toMarkdown } from '../src/studio/checklist.ts';
+import { matchesSelection, suggestPins, resolvePins, toMarkdown } from '../src/studio/checklist.ts';
 import { axis, period, readings } from '../src/studio/trends.ts';
 import { openEngine } from '../src/studio/engine.ts';
 import { createIndex } from '../src/studio/search.ts';
@@ -124,6 +124,21 @@ test('citations are invalidated by revision, field removal or record deletion', 
   const changed = [{...original, revision: 2}, {...recordById(15), facts: []}];
   const newIndex = new Map(allCitations(changed).map(c => [citationKey(c), c]));
   assert.deepEqual(resolvePins(keys, newIndex), []);
+});
+
+test('pre-export checks catch revisions, missing fields and same-version source changes', () => {
+  const item = citations.get('15:1:discharge_advice');
+  const {record, fact} = item;
+  const matches = (r, f) => matchesSelection([item], [{ ...record, ...r, facts: [{ ...fact, ...f }] }]);
+  assert(matchesSelection([item], [...records].reverse()));
+  assert(matches({}, {refs: [...fact.refs]}));
+  assert(!matchesSelection([item], []));
+  assert(!matchesSelection([item], [{...record, facts: []}]));
+  assert(!matches({revision: record.revision + 1}, {}));
+  assert(!matches({document: null}, {}));
+  assert(!matches({}, {value: '已修订'}));
+  assert(!matches({}, {kind: 'detached'}));
+  assert(!matches({}, {refs: ['p1-l999']}));
 });
 
 test('a missing diagnosis is distinct from an unchanged value or an edit', () => {

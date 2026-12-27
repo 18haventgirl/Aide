@@ -160,7 +160,11 @@ export function Studio({ account, userId, view, navigate, count, reset }: Studio
             <button className="a-btn a-primary" onClick={start}><FilePlus2 size={17} />导入病历</button>
           </div><Link to="/demo" className="a-link">先体验虚构示例 <ArrowUpRight size={15} /></Link>
         </section>) : view === 'compare' ? <Compare records={records} inspect={inspect} start={start} /> :
-          <Brief demo={demo} items={items} update={setPins} inspect={inspect} questions={questions} setQuestions={setQuestions}
+          <Brief load={account?.load} items={items} update={setPins} inspect={inspect} questions={questions} setQuestions={setQuestions}
+            onStale={() => {
+              setNotice('档案或原文已更新，请重新核对清单后导出。');
+              refresh(n => n + 1);
+            }}
             pending={loading} back={() => navigate('overview')} suggest={() => {
               const next = Array.from(new Set([...pins, ...suggestPins(records)]));
               setNotice(next.length === pins.length ? '当前没有可添加的新内容。' : `已添加 ${next.length - pins.length} 条近期记录，请逐项核对。`);

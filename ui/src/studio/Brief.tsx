@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpRight, BookmarkPlus, Download, ListChecks, Plus, Printer, X } from 'lucide-react';
 import { citationKey, displayFact, type Citation } from './model';
-import { origin, toMarkdown } from './checklist';
+import type { AccountTools } from './account';
+import { matchesSelection, origin, toMarkdown } from './checklist';
 import { Modal } from './Reader';
 
 function download(text: string) {
@@ -14,14 +15,60 @@ function download(text: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function Brief({ demo, items, update, inspect, suggest, back, questions, setQuestions, pending }: {
-  pending: boolean; demo: boolean; items: Citation[]; update: (keys: string[]) => void; inspect: (c: Citation) => void;
+export function Brief({ load, onStale, items, update, inspect, suggest, back, questions, setQuestions, pending }: {
+  load?: AccountTools['load']; onStale: () => void;
+  pending: boolean; items: Citation[]; update: (keys: string[]) => void; inspect: (c: Citation) => void;
   suggest: () => void; back: () => void; questions: string[]; setQuestions: (v: string[]) => void;
 }) {
+  const demo = !load;
   const [draft, setDraft] = useState('');
   const [action, setAction] = useState<'print' | 'download'>();
+  const [status, setStatus] = useState<'idle' | 'checking' | 'failed'>('idle');
+  const checking = useRef<AbortController | null>(null);
+  const printFrame = useRef(0);
   const keys = items.map(citationKey);
   const ready = !pending && !!(items.length || questions.length);
+  function close() {
+    checking.current?.abort();
+    checking.current = null;
+    setStatus('idle');
+    setAction(undefined);
+  }
+  useLayoutEffect(() => {
+    if (pending) close();
+    return () => {
+      checking.current?.abort();
+      cancelAnimationFrame(printFrame.current);
+    };
+  }, [pending]);
+
+  async function confirm() {
+    if (!ready || !action || checking.current) return;
+    if (load) {
+      const controller = new AbortController();
+      checking.current = controller;
+      setStatus('checking');
+      try {
+        const latest = await load(controller.signal);
+        if (controller.signal.aborted) return;
+        if (!matchesSelection(items, latest.records)) {
+          close();
+          onStale();
+          return;
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          checking.current = null;
+          setStatus('failed');
+        }
+        return;
+      }
+    }
+    close();
+    if (action === 'print') printFrame.current = requestAnimationFrame(() => window.print());
+    else download(toMarkdown(items, questions, demo));
+  }
+
   function move(from: number, to: number) {
     const next = keys.slice();
     next.splice(to, 0, ...next.splice(from, 1));
@@ -69,16 +116,14 @@ export function Brief({ demo, items, update, inspect, suggest, back, questions, 
       <button className="a-btn" disabled={!ready} onClick={() => setAction('download')}><Download size={17} />下载 Markdown</button>
       <p className="a-privacy">清单仅在当前页面保留。刷新、切换空间或退出后会清空。</p>
     </aside>
-    {action && <Modal title="确认导出内容" close={() => setAction(undefined)} footer={<>
-      <button className="a-btn" onClick={() => setAction(undefined)}>取消</button>
-      <button className="a-btn a-primary" disabled={!ready} onClick={() => {
-        const selected = action;
-        setAction(undefined);
-        if (selected === 'print') requestAnimationFrame(() => window.print());
-        else download(toMarkdown(items, questions, demo));
-      }}>{action === 'print' ? '继续打印' : '确认下载'}</button>
+    {action && <Modal title="确认导出内容" close={close} footer={<>
+      <button className="a-btn" onClick={close}>取消</button>
+      <button className="a-btn a-primary" disabled={!ready || status === 'checking'} onClick={confirm}>
+        {status === 'checking' ? '正在核对…' : action === 'print' ? '继续打印' : '确认下载'}
+      </button>
     </>}>
       <p>将导出清单中已添加的 {items.length} 条记录和 {questions.length} 个问题。自由文本可能包含姓名等隐私信息，文件没有加密，请仅在可信设备上保存。</p>
+      {status === 'failed' && <p className="a-warning" role="alert">无法核对最新档案，已暂停导出。请检查连接后重试。</p>}
       {draft.trim() && <p className="a-warning">输入框中尚未添加的问题不会导出。</p>}
     </Modal>}
   </div>;

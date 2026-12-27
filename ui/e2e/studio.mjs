@@ -193,14 +193,60 @@ try {
   await click(/复诊清单/, dialog);
   await visible(page.getByText('36.9 ℃', { exact: false }).first());
 
-  log('A newer revision retires pinned facts before export');
+  log('Private export checks the latest snapshot, supports retry and sends no draft text');
+  const personalDownloads = [];
+  page.on('download', event => personalDownloads.push(event.suggestedFilename()));
+  await page.getByLabel('想问医生的问题').fill('保存在当前页面的问题');
+  await click('添加问题');
+  await click('下载 Markdown');
+  await page.route('**/api/evidence', route => route.fulfill({json: {data: {schema: 'unexpected'}}}), {times: 1});
+  await click('确认下载', dialog);
+  await visible(dialog.getByRole('alert'));
+  assert.equal(personalDownloads.length, 0);
+  const verification = page.waitForRequest(base + '/api/evidence');
+  const verifiedFile = page.waitForEvent('download');
+  await click('确认下载', dialog);
+  assert.equal((await verification).method(), 'GET');
+  assert.equal((await verification).postData(), null);
+  const text = await readFile(await (await verifiedFile).path(), 'utf8');
+  assert.match(text, /36.*9 ℃/);
+  assert.match(text, /保存在当前页面的问题/);
+  await click('删除问题 1');
+
+  log('Cancelling a delayed verification does not open the print dialog');
+  await page.evaluate(() => {
+    let prints = 0;
+    window.print = () => { document.body.dataset.printCount = String(++prints); };
+  });
+  const gate = Promise.withResolvers();
+  const intercepted = page.waitForRequest(base + '/api/evidence');
+  await page.route('**/api/evidence', async route => {
+    await gate.promise;
+    await route.continue();
+  }, {times: 1});
+  await click('打印或保存 PDF');
+  await click('继续打印', dialog);
+  await intercepted;
+  assert(await button('正在核对…', dialog).isDisabled());
+  await click('取消', dialog);
+  gate.resolve();
+  await hidden(dialog);
+  await click('打印或保存 PDF');
+  await click('继续打印', dialog);
+  await page.waitForFunction(() => document.body.dataset.printCount !== undefined);
+
+  log('A concurrent edit while the dialog is open blocks export without a focus change');
+  await click('下载 Markdown');
+  await visible(button('确认下载', dialog));
   const vital = (await api('/api/evidence')).data.records[0];
   await api(`/api/health-records/${user.user_id}/${vital.id}`, {
     method: 'PATCH', data: { expected_revision: vital.revision, details: {temperature_c: 37.1, pulse_bpm: 73} }
   });
-  await page.evaluate(() => window.dispatchEvent(new Event('aide:health-records-changed')));
+  await click('确认下载', dialog);
   await visible(page.getByText(/旧引用已从清单移除/));
   assert(await button('下载 Markdown').isDisabled());
+  assert.equal(personalDownloads.length, 1);
+  assert.equal(await page.evaluate(() => document.body.dataset.printCount), '1');
   await click('病历解析');
   await visible(page.getByText(/当前服务器本地解析/));
   await screenshot('parser');

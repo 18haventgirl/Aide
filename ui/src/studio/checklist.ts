@@ -1,4 +1,4 @@
-import { citationKey, day, displayFact, getFact, leadingFact, provenance, type Citation, type EvidenceRecord } from './model.ts';
+import { allCitations, citationKey, day, displayFact, getFact, leadingFact, provenance, type Citation, type EvidenceRecord } from './model.ts';
 
 // Pick only items that exist. Never turn an absent value into a negative.
 export function suggestPins(records: EvidenceRecord[]) {
@@ -16,6 +16,19 @@ export function suggestPins(records: EvidenceRecord[]) {
 
 export function resolvePins(keys: string[], index: Map<string, Citation>) {
   return keys.flatMap(key => index.get(key) ?? []);
+}
+
+// A source document may be detached without a new record revision.
+export function matchesSelection(items: Citation[], records: EvidenceRecord[]) {
+  const fresh = new Map(allCitations(records).map(item => [citationKey(item), item]));
+  return items.every(item => {
+    const current = fresh.get(citationKey(item));
+    if (!current) return false;
+    const { record, fact } = current;
+    return record.at === item.record.at && record.document === item.record.document
+      && fact.label === item.fact.label && fact.value === item.fact.value && fact.kind === item.fact.kind
+      && fact.refs.length === item.fact.refs.length && fact.refs.every((ref, i) => ref === item.fact.refs[i]);
+  });
 }
 
 export function origin(citation: Citation, demo: boolean) {
