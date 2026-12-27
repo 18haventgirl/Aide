@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import ssl
 
-ORIGIN = "https://127.0.0.1:8443"
+ORIGIN = "https://localhost:8443"
 ACCOUNT = "ci-user"
 SAMPLE = {"observed_at": "2026-11-04T07:15:00+08:00", "title": "虚构恢复测试",
           "record_type": "vital", "details": {"temperature_c": 37.2}, "idempotency_key": "drill-v1"}
@@ -50,9 +50,9 @@ def seed(credentials):
 
 def verify(credentials, ca_file):
     # Trust only this isolated drill CA, scoped to this connection. The runner
-    # and host trust stores remain untouched. Check the certificate's IP SAN.
+    # and host trust stores remain untouched. Use a DNS name for SNI and verify its certificate.
     context = ssl.create_default_context(cafile=str(ca_file))
-    conn = HTTPSConnection("127.0.0.1", 8443, timeout=10, context=context)
+    conn = HTTPSConnection("localhost", 8443, timeout=10, context=context)
     try:
         headers, body = request(conn, "/workspace")
         assert b'id="root"' in body and "frame-ancestors 'none'" in headers["Content-Security-Policy"]

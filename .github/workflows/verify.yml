@@ -165,7 +165,7 @@ jobs:
           curl -fsS http://127.0.0.1:8000/demo | grep -q 'id="root"'
       - name: Exercise live backup, restore into an empty volume and HTTPS session semantics
         env:
-          AIDE_PUBLIC_ORIGIN: https://127.0.0.1:8443
+          AIDE_PUBLIC_ORIGIN: https://localhost:8443
         run: |
           set -euo pipefail
           umask 077
@@ -182,17 +182,21 @@ jobs:
           "${recovery[@]}" up --no-build --wait --wait-timeout 100
           for attempt in {1..30}; do
             if "${recovery[@]}" exec -T gateway cat /data/caddy/pki/authorities/local/root.crt > "$RUNNER_TEMP/drill.crt" 2>/dev/null; then
-              if curl -fsS --cacert "$RUNNER_TEMP/drill.crt" https://127.0.0.1:8443/api/health; then break; fi
+              if curl -fsS --cacert "$RUNNER_TEMP/drill.crt" https://localhost:8443/api/health; then break; fi
             fi
             sleep 1
           done
           python scripts/smoke_recovery.py --verify "$RUNNER_TEMP/drill.crt"
       - if: failure()
-        run: docker compose logs --tail 80
+        env:
+          AIDE_PUBLIC_ORIGIN: https://localhost:8443
+        run: |
+          docker compose logs --tail 80
+          docker compose -p aide-drill -f compose.yaml -f compose.production.yaml -f deploy/compose.drill.yaml logs --tail 40
       - name: Remove the two disposable CI projects
         if: always()
         env:
-          AIDE_PUBLIC_ORIGIN: https://127.0.0.1:8443
+          AIDE_PUBLIC_ORIGIN: https://localhost:8443
           AIDE_PORT: "8011"
         run: |
           docker compose -p aide-drill -f compose.yaml -f compose.production.yaml -f deploy/compose.drill.yaml down -v

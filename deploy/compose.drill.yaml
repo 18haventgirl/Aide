@@ -6,7 +6,7 @@ services:
       aide:
         condition: service_healthy
     environment:
-      AIDE_PUBLIC_ORIGIN: https://127.0.0.1:8443
+      AIDE_PUBLIC_ORIGIN: https://localhost:8443
       AIDE_UPSTREAM: aide:8000
     ports:
       - "127.0.0.1:8443:8443"
