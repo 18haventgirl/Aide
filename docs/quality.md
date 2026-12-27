@@ -10,12 +10,14 @@
 
 | 检查 | 可复现的结果 | 证据 |
 | --- | --- | --- |
-| 服务端 | Windows 扩展环境执行 356 项，350 项通过、6 项跳过。跳过项依赖未下载的历史来源资料 | [助理事务测试](../backend/tests/test_personal_workspace.py) · [配置检查](../backend/tests/test_assistant_profile.py) · [本机密钥测试](../backend/tests/test_windows_key.py) |
+| 服务端 | Windows 扩展环境执行 359 项，353 项通过、6 项跳过。跳过项依赖未下载的历史来源资料 | [助理事务测试](../backend/tests/test_personal_workspace.py) · [配置检查](../backend/tests/test_assistant_profile.py) · [本机密钥测试](../backend/tests/test_windows_key.py) |
 | 客户端 | 63 项通过，含客户端和个人助理 39 项、健康记录 6 项、档案工作区 18 项。ESLint 零警告，TypeScript 通过 | [助理逻辑](../ui/tests/assistant.test.mjs) · [前端回归](../ui/tests/frontend-regression.test.mjs) |
 | 浏览器 | 320 至 1440 px 多档宽度。核心流程 9 个状态、个人助理 17 个状态接受 axe 所选规则检查 | [核心](../ui/e2e/studio.mjs) · [个人助理](../ui/e2e/personal-agent.mjs) |
 | 真实模型 | 两轮完整流程均成功，另有一轮在计划阶段被拒。成功轮次每轮发出 3 次请求。核对到 3 条待办、其中 1 条完成、1 篇笔记。重复批准不会创建副本 | [限额测试](../scripts/smoke_live_chat.py) |
 | 恢复 | 在新目录安装运行包，写入记忆、计划、待办、笔记和健康记录。备份恢复到另一文件，原会话失效 | [运行包](../scripts/smoke_release.py) · [独立数据卷与 HTTPS](../scripts/smoke_recovery.py) |
 | 发布流水线 | [五项工作流](https://github.com/18haventgirl/Aide/actions/runs/52071210252)验证初版 3.0，包含 Windows 双启动器、OCR 和多种 MCP 传输 | [当前分支所有运行](https://github.com/18haventgirl/Aide/actions/workflows/verify.yml?query=branch%3Afeature%2Faide-personal-agent) |
+
+[网关镜像](deployment.md#带-ai-的容器)增加独立的 Linux 容器任务。构建时不使用凭据，构建后挂载固定测试值，使用容器内的回环地址模拟网关。检查 UID 10001、只读根文件系统、真实服务的登录、流式传输、停止、工具写入、记忆起草、撤销会话和日志中的测试标记。另有[启动配置测试](../backend/tests/test_gateway_entry.py)覆盖无效网关、缺失密钥和权限错误。
 
 ### 容易遗漏的失败场景
 

@@ -12,9 +12,10 @@ Aide 面向个人和小规模自托管场景。建议先用虚构资料走完导
 | [本地运行包](portable.md) | Python 3.11 | `data/aide.sqlite` | 记忆、计划、日历文件、待办、笔记和健康档案 |
 | 本地源码 | Python 3.11、Node.js 24.14+ 和 npm | `data/aide.sqlite` | 同上，可重建网页 |
 | Docker Compose | 支持 `--wait` 的 Compose v2 | `archive` 卷内的 `/data/aide.sqlite` | 单服务、回环端口、健康检查 |
+| [带 AI 的容器](#带-ai-的容器) | Linux amd64、Compose v2 和兼容的 HTTPS 网关 | 同一项目的 `archive` 卷 | 流式对话、工具助手、选用记忆、AI 拆解和笔记起草 |
 | 独立扩展环境 | Python 3.11 和按需安装的依赖 | `SQLITE_PATH` | OCR、模型解析、Agent 与 MCP 可分别启用 |
 
-运行包和本地启动器强制使用本地解析，关闭 Agent，忽略开发环境的 `.env`。核心镜像内没有 OCR 或模型 SDK。启用这些功能时请使用下文的独立环境。
+运行包和本地启动器强制使用本地解析，关闭 Agent，忽略开发环境的 `.env`。核心镜像内没有 OCR 或模型 SDK。需要智能对话时可以选择网关镜像，OCR 和文档模型解析需要下文的独立环境。
 
 ## 本地运行
 
@@ -62,11 +63,39 @@ docker compose -f compose.yaml -f compose.production.yaml up -d --build --wait
 docker compose -f compose.yaml -f compose.production.yaml exec aide python accounts.py create alex
 ```
 
-生产命令始终同时指定两个文件。仅执行基础配置会还原为本机开发模式。应用检查 HTTPS 来源并关闭在线 API 文档，但 TLS 在代理层终止。不要将容器端口直接暴露到公网。
+生产命令始终同时指定基础文件和生产文件，网关版还要加上 `compose.gateway.yaml`。仅执行基础配置会还原为本机开发模式。应用检查 HTTPS 来源并关闭在线 API 文档，但 TLS 在代理层终止。不要将容器端口直接暴露到公网。
 
 仓库提供 [Caddyfile](../deploy/Caddyfile)。给 **Caddy 进程** 配置同一个 `AIDE_PUBLIC_ORIGIN`，宿主机代理默认转发到 `127.0.0.1:8000`。若修改了本机端口，同时设置 `AIDE_UPSTREAM`。先运行 `caddy validate --config deploy/Caddyfile --adapter caddyfile`，再在已有代理管理流程中加载。已有 Caddy 站点应合并站点配置，避免覆盖其他服务。证书签发及存储按 [Caddy 自动 HTTPS 文档](https://caddyserver.com/docs/automatic-https) 配置。[反向代理](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy)可处理 WebSocket 升级。
 
 在代理上限制不可信流量和请求体大小，核对访问日志的脱敏与保存期限。应用层默认不信任转发地址，代理后的请求可能共享同一个登录限速配额。需要多租户或大流量时，应先在可信网关设计按来源限流与配额策略。
+
+### 带 AI 的容器
+
+[网关配置](../compose.gateway.yaml)在同一个服务上选择 [Dockerfile](../Dockerfile) 中的 `gateway` 构建目标。面向 Linux amd64，使用带哈希的[独立依赖锁](../backend/requirements-gateway.lock)，包含文本对话、OpenAI 兼容的工具调用和进程内 MCP。使用本地规则解析文档，不带 OCR、向量库或本地推理框架。涉及额外知识库的问题不能据此获得检索证据。默认的 `docker compose up` 仍然运行核心版。
+
+1. 先完成上面的域名、HTTPS 反向代理和备份配置。使用支持流式 Chat Completions 的网关。工具模型还需支持函数调用。生产模式下网关基址必须为 HTTPS，包含 API 路径，不能包含账号、查询参数或片段。
+2. 让服务器上的凭据管理工具把网关密钥写到仓库外的文件中，例如 `/etc/aide/model.key`。文件仅含一行非空 ASCII 密钥，不含变量名、引号或空格。容器内的 UID 10001 需要能读取它。常规 Linux Docker 可用仅该 UID 可读的 `0400` 文件，启用用户映射时请按实际映射授权。不要把密钥值写进 Compose、命令行、镜像、版本库或构建变量。
+3. 在仓库根目录运行下面的 Bash 示例。替换示例域名、模型标识与文件路径。项目名称和卷名保持不变。切换已有部署前先做备份，再用同一个项目替换当前服务。已建账号可跳过最后一行。
+
+```bash
+export AIDE_PUBLIC_ORIGIN=https://aide.example.com
+export AIDE_IMAGE_TAG="$(git rev-parse --short=12 HEAD)"
+export AIDE_GATEWAY_URL=https://gateway.example/v1
+export AIDE_TOOL_MODEL=your-tool-model
+export AIDE_TEXT_MODEL=your-text-model
+export AIDE_GATEWAY_KEY_FILE=/etc/aide/model.key
+
+gateway=(docker compose -f compose.yaml -f compose.gateway.yaml -f compose.production.yaml)
+"${gateway[@]}" config --quiet
+"${gateway[@]}" up -d --build --wait --wait-timeout 120
+"${gateway[@]}" exec aide python accounts.py create alex
+```
+
+[Compose secrets](https://docs.docker.com/compose/how-tos/use-secrets/) 将文件挂载为 `/run/secrets/aide_model_key`。[启动入口](../deploy/gateway_entry.py)先校验两个模型和目的地址，再读取文件供应用进程使用。容器配置中不设置 `OPENAI_API_KEY`。这类[本机文件挂载](https://docs.docker.com/reference/compose-file/services/#secrets)依赖宿主机权限，宿主机管理员和有同等进程权限的程序仍可读取。服务器不会读取或上传个人电脑上的 Windows 加密凭据。
+
+- **首次检查**。登录后核对对话界面的网关来源和模式，用虚构问题确认流式回复，选取一条测试记忆后拆解计划。未经确认不产生待办。想验证工具写入时，再切换至工具助手，核对写入回执和实际笔记。真实网关测试消耗额度。不要把真实密钥用在持续集成的合成测试中。
+- **轮换**。由服务器凭据工具更换源文件，执行 `"${gateway[@]}" up -d --force-recreate --wait` 重新挂载，验证一轮对话后撤销旧密钥。停止使用 `"${gateway[@]}" stop`。备份和恢复时沿用相同的配置组合与项目名，数据卷不包含密钥。
+- **回退**。仅使用 `compose.yaml` 与 `compose.production.yaml` 重建同名服务即可退回无对话的核心版。无需删除数据卷。有数据迁移时先核对版本兼容性。
 
 ### 上线验收
 
@@ -93,7 +122,7 @@ Windows 直接参考[运行包中的 PowerShell 命令](portable.md#恢复到新
 
 ### 用新数据卷演练
 
-以下命令使用 POSIX shell。示例从本机 Compose 服务备份，生产服务请沿用上文的两个配置文件、相同的源项目名与环境变量。请给每次备份和恢复项目取新名称。
+以下命令使用 POSIX shell。示例从本机 Compose 服务备份，生产服务请沿用上文对应的配置组合、相同的源项目名与环境变量。请给每次备份和恢复项目取新名称。
 
 ```bash
 umask 077

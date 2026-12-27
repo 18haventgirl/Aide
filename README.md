@@ -72,7 +72,7 @@ flowchart LR
 | --- | --- | --- |
 | 快速体验 | [单文件演示](demo/Aide-demo.html) | 仅在当前页面中处理示例，导出的文件由你保管 |
 | 在自己的电脑上使用 | [预编译运行包说明](docs/portable.md) | Python 3.11，首次安装依赖需要联网。默认使用 `data/aide.sqlite` |
-| 自托管 | 下方 Docker Compose 命令 | 服务只发布到本机回环地址。SQLite 保存在独立卷中 |
+| 自托管 | 下方核心版命令或[带 AI 的容器](docs/deployment.md#带-ai-的容器) | 服务只发布到本机回环地址。SQLite 保存在独立卷中 |
 | 开发与扩展 | [本地开发、OCR、模型和 MCP](docs/deployment.md) | 单独配置数据目录、依赖和模型端点 |
 
 在[分支构建记录](https://github.com/18haventgirl/Aide/actions/workflows/verify.yml?query=branch%3Afeature%2Faide-personal-agent)中打开最近一次成功的运行，登录 GitHub 后可下载 `Aide-3.0.0.zip`。构建产物保留 30 天，也可从源码执行 `python scripts/package_release.py --verify` 生成，需先构建前端。
@@ -92,6 +92,8 @@ Windows 源码版安装 Python 3.11 和 Node.js 24.14+ 后，可在仓库根目�
 
 
 ### 启用智能对话
+
+Linux 自托管可选用[独立的网关镜像](docs/deployment.md#带-ai-的容器)。在运行时挂载密钥，保留单服务、只读根文件系统与原有数据卷。镜像无需本地模型权重。
 
 按[配置指南](docs/deployment.md#单独运行智能对话)准备 Python 依赖、前端、个人账号和你授权的兼容网关。使用下列命令时以服务端隐藏输入方式提供密钥，保管库已注入环境变量时可省略 `--ask-key`。Windows 也支持[按账号加密保存密钥](docs/deployment.md#windows-加密保存网关密钥)。
 
