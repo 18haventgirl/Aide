@@ -4,6 +4,7 @@ import unittest
 from datetime import date
 from pathlib import Path
 
+from medical.data_registry import validate_registry
 from medical.export_medlineplus_assets import export_assets
 from medical.import_medlineplus import DEFAULT_ARCHIVE, EXPANSION_TOPICS, TOPICS
 from medical.chat import is_out_of_scope
@@ -13,6 +14,10 @@ class MedlinePlusAssetTests(unittest.TestCase):
     def test_photo_diagnosis_stays_out_of_retrieval_scope(self):
         self.assertTrue(is_out_of_scope("帮我看一下这张皮肤照片到底是什么病。"))
 
+    # Keep the historical corpus assertions for registries which permit the
+    # source. A local archive does not grant permission to ingest it.
+    @unittest.skipUnless("medlineplus_topics" in validate_registry()["answer_eligible"],
+                         "archive ingestion is disabled by the Chinese-only registry")
     def test_export_preserves_source_and_license_on_every_chunk(self):
         if not DEFAULT_ARCHIVE.exists():
             self.skipTest("pinned local MedlinePlus archive is not installed")

@@ -28,6 +28,23 @@ class MedicalDataRegistryTests(unittest.TestCase):
             with self.assertRaisesRegex(PermissionError, "Chinese-only"):
                 download()
 
+    def test_local_files_cannot_enable_foreign_imports_or_exports(self):
+        from medical.export_medlineplus_assets import export_assets
+        from medical.import_medlineplus import import_archive as medline
+        from medical.import_usda_foundation import import_archive as usda
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "output"
+            for archive in (root / "absent.zip", root / "present.zip"):
+                if archive.name == "present.zip":
+                    archive.write_bytes(b"not an admitted source")
+                for operation in (lambda: medline(archive, target), lambda: usda(archive, target),
+                                  lambda: export_assets(target, archive)):
+                    with self.subTest(archive=archive.name, operation=operation):
+                        with self.assertRaisesRegex(PermissionError, "Chinese-only"):
+                            operation()
+                        self.assertFalse(target.exists())
+
     def test_validator_rejects_unsupported_answer_permission(self):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory)

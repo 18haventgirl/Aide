@@ -2,11 +2,16 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from medical.data_registry import validate_registry
 from medical.import_usda_foundation import ARCHIVE, import_archive, lookup_nutrient
 from medical.export_usda_graph import export_graph
 
 
 class USDAFoundationTests(unittest.TestCase):
+    # Keep the historical corpus assertions for registries which permit the
+    # source. A local archive does not grant permission to ingest it.
+    @unittest.skipUnless("usda_fdc" in validate_registry()["answer_eligible"],
+                         "archive ingestion is disabled by the Chinese-only registry")
     def test_pinned_import_preserves_units_missing_values_and_provenance(self):
         if not ARCHIVE.exists():
             self.skipTest("pinned USDA archive is not installed")
