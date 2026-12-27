@@ -144,6 +144,40 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
 
+  windows:
+    name: Windows launchers and Unicode paths
+    runs-on: windows-2025
+    timeout-minutes: 18
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: Aide 工作区
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: Aide 工作区
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+      - name: Install from source and run both launchers
+        run: |
+          & .\start.bat setup
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & .\start.bat check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & .\启动Aide.ps1 -Check
+      - name: Verify the Windows demo and clean prebuilt release
+        run: |
+          npm.cmd --prefix ui run build:demo
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/package_release.py --check-demo
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/package_release.py --verify
+
   container:
     name: Non-root image and persistent storage
     runs-on: ubuntu-24.04

@@ -33,6 +33,21 @@ def command(args, *, cwd=ROOT, env=None):
     subprocess.run([str(arg) for arg in args], cwd=cwd, env=env, check=True)
 
 
+def npm_command():
+    """Allow a known-good local npm CLI without touching the system installation."""
+    custom = os.getenv("AIDE_NPM_CLI")
+    if custom:
+        cli = Path(custom)
+        node = shutil.which("node")
+        if not node or not cli.is_absolute() or cli.name != "npm-cli.js" or not cli.is_file():
+            raise SystemExit("AIDE_NPM_CLI requires Node.js and an absolute path to npm-cli.js.")
+        return [node, cli]
+    npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
+    if not npm:
+        raise SystemExit("Install Node.js 24.14+ with npm, set AIDE_NPM_CLI, or use the prebuilt release.")
+    return [npm]
+
+
 def prepare(*, rebuild=False):
     if sys.version_info < (3, 11):
         raise SystemExit("Aide requires Python 3.11 or newer. Use Python 3.11 for the tested runtime.")
@@ -54,12 +69,10 @@ def prepare(*, rebuild=False):
     if not (STATIC / "index.html").is_file() or (rebuild and STATIC != BUNDLED):
         if not (UI / "package-lock.json").is_file():
             raise SystemExit("Missing prebuilt interface. Extract the entire Aide release into a new folder.")
-        npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
-        if not npm:
-            raise SystemExit("Install Node.js 24.14+ with npm, or use the prebuilt Aide release.")
+        npm = npm_command()
         if not (UI / "node_modules/vite").is_dir():
-            command([npm, "ci", "--no-fund", "--no-audit"], cwd=UI)
-        command([npm, "run", "build"], cwd=UI)
+            command([*npm, "ci", "--no-fund", "--no-audit"], cwd=UI)
+        command([*npm, "run", "build"], cwd=UI)
 
 
 def settings(data_dir: Path):
