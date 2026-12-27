@@ -42,26 +42,38 @@ def _unquote(text):
 
 def _query(text: str) -> RecordQuery | None:
     verb = _FIND.match(text)
-    if not verb and not re.match(r"^(?:我(?:的|有|还)|还有|有哪些|未完成|待办清单|今天|明天|已?逾期)", text):
+    if not verb and not re.match(
+        r"^(?:我(?:的|有|还|已|完成|做完|[今明昨][天日]|(?:刚刚|刚才|之前)?(?:保存|创建|添加)的)"
+        r"|还有|有哪些|[未已]完成|待办清单|[今明昨][天日]|已?逾期)", text
+    ):
         return None
     text = text[verb.end():] if verb else text
     text = re.sub(r"(?:并)?列出(?:笔记|待办)?标题[。.!！]?$", "", text)
     quoted = re.search(r'[「“"《](.{1,120}?)[」”"》]', text)
     subject = text.replace(quoted[0], "") if quoted else text
+    subject = re.sub(r"(?:我)?(?:之前|刚刚|刚才)?(?:保存|创建|添加|新建)(?:过|了)?的", "", subject)
     if re.search(r"健康|身体|用药|病历|症状|测量|天气|新闻|食谱|偏好|删除|修改|保存|创建|添加|聊天记录|消费记录", subject):
         return None
     note = re.search("笔记|备忘录", subject)
     todo = re.search("待办|任务", subject)
     pending = re.search("未完成|没(?:有)?完成|没做完|未做|没做|还要做|逾期|过期", subject)
-    if not re.search(_RECORD, subject) and not (pending and re.search(r'哪些|什么|还有|几条', subject)):
+    done = not pending and re.search(r"已(?:经)?(?:完成|做完)|(?:完成|做完)(?:了|的|哪些)", subject)
+    if not re.search(_RECORD, subject) and not ((pending or done) and re.search(r"哪些|什么|还有|几条", subject)):
         return None
-    kind = "pending" if pending else "all" if bool(note) == bool(todo) else "note" if note else "todo"
+    if pending or done:
+        kind = "pending" if pending else "done"
+    elif bool(note) == bool(todo):
+        kind = "all"
+    else:
+        kind = "note" if note else "todo"
     period = "any"
-    if kind in {"todo", "pending"}:
+    if kind in {"todo", "pending", "done"}:
         if "逾期" in subject or "过期" in subject:
             period = "overdue"
+        elif done and re.search(r"昨[天日]", subject):
+            period = "finished_yesterday"
         elif "今天" in subject or "今日" in subject:
-            period = "today"
+            period = "finished_today" if done and "到期" not in subject else "today"
         elif "明天" in subject or "明日" in subject:
             period = "tomorrow"
     if quoted:
@@ -70,10 +82,12 @@ def _query(text: str) -> RecordQuery | None:
         # Remove only framing words, preserving the literal search phrase.
         residue = re.sub(r"^(?:一下|下|我(?:的)?|个人|最近|全部|所有|的|还|有(?:哪些|什么|多少条?|几条)?|哪些|什么)+", "", subject)
         if period != "any":
-            residue = re.sub(r"今天|今日|明天|明日|已?逾期|已?过期|到期", "", residue)
+            residue = re.sub(r"[今明昨][天日]|已?逾期|已?过期|到期", "", residue)
         residue = re.sub(r"还?(?:未完成|没(?:有)?完成|没做完|未做|没做|还要做)的?", "", residue)
+        if done:
+            residue = re.sub(r"(?:已(?:经)?)?(?:完成|做完)了?的?", "", residue)
         residue = re.sub(r"(?:有关|相关)?的?" + _RECORD + r"(?:里|中)?", "", residue)
-        residue = re.sub(r"^(?:还|有(?:哪些|什么|多少条?|几条)?|哪些|什么|所有|的|关于|标题或正文|包含|含有|带有|关键词(?:为|是)?|与|和|事项)+", "", residue)
+        residue = re.sub(r"^(?:我|还|有(?:哪些|什么|多少条?|几条)?|哪些|什么|所有|的|关于|标题或正文|包含|含有|带有|关键词(?:为|是)?|与|和|事项)+", "", residue)
         phrase = re.sub(r"(?:是什么|清单|列表|标题|了吗|呢|吗)?[。？?！!]*$", "", residue).strip(" ：:，,")
     if len(phrase) > 120 or re.search(r"然后|帮我|如何|怎么|并|能否|是否|写一|提醒我", phrase):
         return None
@@ -93,7 +107,7 @@ def _deadline(match, now):
         day = now + timedelta(days=["今天", "明天", "后天"].index(when))
     hour = int(value) if value.isdigit() else _HOURS.index(value.replace("两", "二"))
     minute = 30 if half else int(minutes or short or 0)
-    if (part and hour > 12) or (not part and hour < 12 and minutes is None):
+    if (part == "晚上" and hour == 12) or (part and hour > 12) or (not part and hour < 12 and minutes is None):
         raise ValueError("Ambiguous clock")
     if part in {"下午", "晚上"} or part == "中午" and hour < 4:
         if hour < 12:
@@ -155,15 +169,39 @@ def record_command(message: str, now: datetime) -> RecordQuery | Capture | Revie
         return Review("note")
     return Capture(kind=kind, title=title, body=body)
 
+
+def read_only_request(message: str) -> bool:
+    """Queries and examples do not grant permission to mutate account data."""
+    text = _PREFIX.sub("", message.strip(), count=1)
+    return bool(_FIND.match(text) or re.search(
+        r"[？?]|如何|怎么|是否|假如|如果|能否|能不能|假设|不要执行|不执行|示例|教程|用法|演示一下|解释"
+        r"|(?:创建|保存|新建|修改|更新|添加)(?:过|了)?的(?:笔记|待办|任务)|(?:我有|还有)?哪些|多少条"
+        r"|^(?:how|what|when|which|show|find|list|search|look up|check|explain)\b"
+        r"|\b(?:do not|don't|never|without)\s+(?:save|create|add|write|update|edit|finish|complete|set|remember)\b",
+        text, re.I))
+
+
+def named_item(message: str, kind: str, item_id: int) -> bool:
+    """An existing item must be identified by the user, not guessed by the model."""
+    label = r"笔记|备忘录|\bnote\b" if kind == "note" else r"待办(?:事项)?|任务|\btodo\b|\btask\b"
+    if item_id <= 0 or not re.search(label, message, re.I):
+        return False
+    ids = re.findall(r"(?:" + label + r"|编号|#|\bid\b)\s*(?:[号为:：#]\s*)?([0-9]+)(?![0-9])", message, re.I)
+    return ids == [str(item_id)]
+
+
 def requested_write(message: str) -> str | None:
     """Keep write claims off screen until a matching server receipt exists."""
     value = message[:500]
-    if re.search(r"如何|怎么|是否|假如|能否|能不能|假设|不要执行|不执行|(?:do not|don't|never)\s+(?:save|create|add|write)", value, re.I):
+    if read_only_request(message):
         return None
     for name, nouns in (("note", r"笔记|备忘录"), ("todo", r"待办|任务")):
         action = r"(?:新建|创建|添加|记下|保存|存为|存成|记为|写入|新增|存入|修改|更新|更改)"
         target = "(?:" + nouns + ")"
-        if re.search(r"(?:不要|不用|无需|不必|别|禁止|暂不|不能|不想|不需要).{0,6}" + action + ".{0,6}" + target, value):
+        refusal = r"(?:不要|不用|无需|不必|别|禁止|暂不|不能|不想|不需要|取消|停止)"
+        if re.search(refusal + ".{0,8}" + action + ".{0,10}" + target, message, re.S):
+            continue
+        if re.search(target + r"[^，,。！!；;\n]{0,5}" + refusal + ".{0,4}" + action, message, re.S):
             continue
         if re.search(action + ".{0,8}" + target + "|" + target + ".{0,4}(?:记下|保存)", value):
             return name

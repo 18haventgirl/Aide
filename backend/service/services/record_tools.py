@@ -43,13 +43,17 @@ class Capture(Input):
 
 class RecordQuery(Input):
     phrase: str = Field(default="", max_length=120)
-    kind: Literal["all", "note", "todo", "pending"] = "all"
-    period: Literal["any", "today", "tomorrow", "overdue"] = "any"
+    kind: Literal["all", "note", "todo", "pending", "done"] = "all"
+    period: Literal["any", "today", "tomorrow", "overdue", "finished_today", "finished_yesterday"] = "any"
     offset: int = Field(default=0, ge=0, le=10000, strict=True)
 
     @model_validator(mode="after")
     def task_period(self):
-        if self.period != "any" and self.kind not in {"todo", "pending"}:
+        if self.period.startswith("finished_") and self.kind != "done":
+            raise ValueError("A completion window requires completed tasks")
+        if self.kind == "done" and self.period == "overdue":
+            raise ValueError("Only unfinished tasks can be overdue")
+        if self.period != "any" and self.kind not in {"todo", "pending", "done"}:
             raise ValueError("Only tasks have due dates")
         return self
 
@@ -61,6 +65,7 @@ def _result(row, kind: str, key: str, repeated: bool):
         "body": (row.description if task else row.content) or "",
         "due_at": iso(row.due_date) if task else None, "priority": row.priority if task else None,
         "completed": bool(row.completed) if task else False,
+        "completed_at": iso(row.completed_at) if task else None,
         "task_stamp": todo_stamp(row) if task and not row.completed else None,
     }
 
@@ -108,31 +113,40 @@ def search_records(workspace, owner: int, request: RecordQuery):
     day = now.replace(hour=0, minute=0, second=0, microsecond=0)
     if request.period == "tomorrow":
         day += timedelta(days=1)
+    elif request.period == "finished_yesterday":
+        day -= timedelta(days=1)
     statements = []
     for kind, model, body in (("note", Note, Note.content), ("todo", Todo, Todo.description)):
         task = kind == "todo"
-        if request.kind not in ("all", kind) and not (task and request.kind == "pending"):
+        if request.kind not in ("all", kind) and not (task and request.kind in {"pending", "done"}):
             continue
         stmt = select(
             literal(kind).label("kind"), model.id, model.title, body.label("body"),
             (Todo.due_date if task else literal(None, DateTime())).label("due_at"),
             (Todo.priority if task else literal(None, String())).label("priority"),
             (Todo.completed if task else literal(False, Boolean())).label("completed"),
+            (Todo.completed_at if task else literal(None, DateTime())).label("completed_at"),
             model.last_updated.label("updated"),
         ).where(model.user_id == owner)
         if request.kind == "pending" or request.period == "overdue":
             stmt = stmt.where(Todo.completed.is_(False))
+        elif request.kind == "done":
+            stmt = stmt.where(Todo.completed.is_(True))
         if request.period == "overdue":
             stmt = stmt.where(Todo.due_date < now)
         elif request.period in {"today", "tomorrow"}:
             stmt = stmt.where(Todo.due_date >= day, Todo.due_date < day + timedelta(days=1))
+        elif request.period.startswith("finished_"):
+            stmt = stmt.where(Todo.completed_at >= day, Todo.completed_at < day + timedelta(days=1))
         if request.phrase:
             stmt = stmt.where(or_(model.title.contains(request.phrase, autoescape=True),
                                   body.contains(request.phrase, autoescape=True)))
         statements.append(stmt)
     items = union_all(*statements).subquery()
     order = [items.c.updated.desc(), items.c.id.desc(), items.c.kind.asc()]
-    if request.kind == "pending" or request.period != "any":
+    if request.kind == "done":
+        order = [items.c.completed_at.is_(None), items.c.completed_at.desc(), *order]
+    elif request.kind == "pending" or request.period != "any":
         order = [items.c.due_at.is_(None), items.c.due_at.asc(), *order]
     query = select(items).order_by(*order).offset(request.offset).limit(page_size + 1)
     with workspace.db.get_session() as db:
@@ -148,10 +162,12 @@ def search_records(workspace, owner: int, request: RecordQuery):
         return {"more": len(rows) > page_size, "items": [
             {"kind": row.kind, "id": row.id, "title": row.title,
              "body": (row.body or "")[:10000], "clipped": len(row.body or "") > 10000,
-             "due_at": iso(row.due_at), "priority": row.priority, "completed": bool(row.completed),
+             "due_at": iso(row.due_at), "priority": row.priority,
+             "completed": bool(row.completed), "completed_at": iso(row.completed_at),
              "task_stamp": stamps.get(row.id) if row.kind == "todo" else None}
             for row in rows[:page_size]
         ]}
+
 
 def attach_review_receipts(workspace, owner: int, messages: list[dict]):
     """Resolve all past review buttons on this page in one owner-scoped query.

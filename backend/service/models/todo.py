@@ -79,8 +79,9 @@ class Todo(BaseModel):
     
     def mark_completed(self):
         """标记为完成"""
+        from service.services.health_time import china_local_datetime
         self.completed = True
-        self.completed_at = func.now()
+        self.completed_at = china_local_datetime()
     
     def mark_pending(self):
         """标记为待完成"""

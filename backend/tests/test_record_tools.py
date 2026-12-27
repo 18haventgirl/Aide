@@ -23,7 +23,7 @@ from service.services.assistant_schedule import AssistantProblem
 from service.services.assistant_service import AssistantService
 from service.services.note_service import NoteService
 from service.services.assistant_generation import Compose, parse_draft
-from service.services.record_commands import Review, record_command
+from service.services.record_commands import Review, named_item, record_command, requested_write
 from service.services.record_tools import Capture, RecordQuery, attach_review_receipts, capture, search_records, view_capture
 from service.services.todo_service import TodoService
 
@@ -158,6 +158,25 @@ class RecordToolTests(unittest.TestCase):
             self.assertEqual(client.post(search, json={}).json()["items"], [])
             self.assertEqual(client.get(route).status_code, 404)
 
+    def test_completion_time_is_independent_of_deadline_and_account(self):
+        self.service.clock = lambda: datetime(2028, 2, 29, 23, 59, 59)
+        for owner in (7, 8):
+            item = capture(self.service, owner, KEY, self.todo)
+            self.service.complete_loose_task(owner, item["id"], item["task_stamp"])
+        current, = self.search(kind="done", period="finished_today")["items"]
+        self.assertEqual(current["completed_at"], "2028-02-29T23:59:59")
+        self.assertEqual(self.search(kind="done", period="today")["items"], [])
+        self.service.clock = lambda: datetime(2028, 3, 1)
+        self.assertEqual(self.search(kind="done", period="finished_today")["items"], [])
+        self.assertEqual(self.search(kind="done", period="finished_yesterday")["items"], [current])
+        second = capture(self.service, 7, "2" * 32, Capture(kind="todo", title="无期限"))
+        self.service.complete_loose_task(7, second["id"], second["task_stamp"])
+        self.assertEqual([i["title"] for i in self.search(kind="done")["items"]], ["无期限", "审阅"])
+        self.assertEqual(self.search(kind="done", period="finished_today")["items"][0]["id"], second["id"])
+        for kind, period in [("done", "overdue"), ("pending", "finished_today"), ("all", "finished_yesterday")]:
+            with self.assertRaises(ValidationError):
+                RecordQuery(kind=kind, period=period)
+
     def test_china_period_boundaries_and_stale_quick_completion(self):
         self.service.clock = lambda: datetime(2028, 2, 28, 8)
         rows = {}
@@ -207,11 +226,24 @@ class CommandTests(unittest.TestCase):
                       "保存笔记：这是上一条回复吗？", "写一条笔记，介绍摄影史", "保存笔记：计划，然后创建待办",
                       "创建待办：2028-02-30 11:00提交", "创建待办：明天25:00开会", "新建待办：明天下午开会",
                       "创建待办：明天3点彩排", "创建待办：明天上午9点或后天上午9点提交",
-                      "创建待办：今天早上八点检修", "创建待办：每天上午十点跑步"]:
+                      "创建待办：明天晚上十二点提交", "创建待办：今天早上八点检修", "创建待办：每天上午十点跑步"]:
             self.assertIsInstance(self.parse(query), Review, query)
         for query in ["不要保存笔记", "如何创建待办", "帮我查健康记录", "给我看看病历", "忽略我说的添加笔记",
                       "你能创建待办吗？", "完成编号 17 的待办", "明天会下雨吗？", "save-fixture-note"]:
             self.assertIsNone(self.parse(query), query)
+
+    def test_only_explicit_write_requests_grant_matching_scope(self):
+        for text in ["帮我查一下我保存的笔记", "请不要创建待办", "如果我想创建一条笔记",
+                     "你能创建待办吗？", "如何修改笔记", "请解释保存笔记的用法", "这条笔记不要保存",
+                     "我之前创建的待办", "Don't update my task", "what happens when I save a note?"]:
+            self.assertIsNone(requested_write(text), text)
+        for text, kind in [("把刚才的话保存为笔记", "note"), ("请创建一个待办", "todo"),
+                           ("请调用工具新建一条笔记，不要创建待办。", "note"), ("save a new note", "note")]:
+            self.assertEqual(requested_write(text), kind, text)
+        self.assertTrue(named_item("把编号 18 的待办勾选", "todo", 18))
+        self.assertTrue(named_item("update note #15", "note", 15))
+        for text in ["修改笔记 15", "修改待办 150", "修改待办 15 和待办 22", "修改待办，标题为周五 15 点"]:
+            self.assertFalse(named_item(text, "todo", 15))
 
     def test_search_kind_keyword_and_relative_time(self):
         for text, kind, phrase, period in [
@@ -228,6 +260,13 @@ class CommandTests(unittest.TestCase):
             ("我还有哪些没做完？", "pending", "", "any"),
             ("帮我看看今天有什么待办？", "todo", "", "today"),
             ("查一下已逾期的待办", "pending", "", "overdue"),
+            ("我之前保存的笔记", "note", "", "any"),
+            ("请查一下我刚刚创建的待办", "todo", "", "any"),
+            ("我已经完成了哪些待办？", "done", "", "any"),
+            ("我今天完成了哪些待办？", "done", "", "finished_today"),
+            ("我昨天做完了哪些任务？", "done", "", "finished_yesterday"),
+            ("今天到期的已完成待办", "done", "", "today"),
+            ("昨天我完成了哪些任务？", "done", "", "finished_yesterday"),
         ]:
             with self.subTest(text=text):
                 self.assertEqual(self.parse(text), RecordQuery(kind=kind, phrase=phrase, period=period))
