@@ -14,7 +14,7 @@ from reportlab.pdfgen.canvas import Canvas
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "https://github.com/18haventgirl/Aide"
-BRANCH = "feature/aide-evidence-studio"
+BRANCH = "feature/aide-personal-agent"
 HOME = f"{REPO}/tree/{BRANCH}"
 DEMO = f"{REPO}/raw/refs/heads/{BRANCH}/demo/Aide-demo.zip"
 QUALITY = f"{REPO}/blob/{BRANCH}/docs/quality.md"
@@ -29,7 +29,7 @@ def render(regular: Path, bold: Path):
     left, right = 35, width - 35
     OUTPUT.parent.mkdir(exist_ok=True, parents=True)
     pdf = Canvas(str(OUTPUT), pagesize=A4, invariant=True, pageCompression=True, lang="zh-CN")
-    pdf.setTitle("Aide | 可核对来源的个人健康档案")
+    pdf.setTitle("Aide | 有长期记忆的个人 AI 助理")
     pdf.setAuthor("18haventgirl")
     pdf.setSubject("React · TypeScript · FastAPI · SQLite · MCP")
     pdf.setFillColor(HexColor(BLUE))
@@ -54,48 +54,48 @@ def render(regular: Path, bold: Path):
         pdf.line(left, height - top, right, height - top)
 
     text(left, 60, "Aide", 27, color=NAVY, strong=True, link=HOME)
-    text(left + 79, 59, "个人健康档案", 16, color=NAVY, strong=True)
-    text(right, 56, "18haventgirl  /  Aide     ·     v2.0", 9.5, align="right", color=QUIET, link=HOME)
-    text(left, 87, "复诊前，查清哪些是病历原文，哪些是自己后来补充的。", 14, color=NAVY, strong=True)
-    text(left, 108, "React 19    /    TypeScript    /    Web Worker    /    FastAPI    /    SQLite    /    Agents SDK    /    MCP",
+    text(left + 81, 59, "有长期记忆的个人 AI 助理", 15.5, color=NAVY, strong=True)
+    text(right, 56, "18haventgirl  /  Aide     ·     v3.0", 9.5, align="right", color=QUIET, link=HOME)
+    text(left, 87, "每天只有 45 分钟，周五前怎样准备好一场项目分享？", 14, color=NAVY, strong=True)
+    text(left, 108, "React 19    /    TypeScript    /    FastAPI    /    SQLite    /    WebSocket    /    Agents SDK    /    MCP",
          9.1, color=BLUE, strong=True)
 
-    shot = ImageReader(str(ROOT / "docs/assets/studio/overview.png"))
+    shot = ImageReader(str(ROOT / "docs/assets/assistant/today.png"))
     w, h = shot.getSize()
     picture_height = (right - left) * h / w
-    if picture_height > 344:
-        raise ValueError("Use the desktop overview screenshot")
+    if picture_height > 356:
+        raise ValueError("Use the desktop Today screenshot")
     pdf.drawImage(shot, left, height - 126 - picture_height, right - left, picture_height)
     pdf.setStrokeColor(HexColor(LINE))
     pdf.setLineWidth(.5)
     pdf.rect(left, height - 126 - picture_height, right - left, picture_height, stroke=1)
-    text(left, 483, "实际界面  /  虚构样例中的 14 天测量与 3 次就诊。点击检索结果可查看原文和修订记录。", 8.4, color=QUIET)
+    text(left, 496, "浏览器实测  /  选用个人习惯，把 75 分钟的任务排进两天，今天先写提纲、准备案例。", 8.7, color=QUIET)
 
     sections = [
-        ("01", "本机检索", "用 RRF 融合中文 BM25 与字段匹配的结果，单独校验日期和数值。",
-         "在 30 道字段检索题上，首条命中由 23 题增至 30 题。另用 24 份合成档案执行 336 项日期与数值校验。"),
-        ("02", "引用追溯", "病历先核对再入档，按记录 ID、修订号与字段定位引用。",
-         "就诊对比区分内容变化与单侧缺失。更正后刷新会移除旧引用，导出时区分原文、人工更正和个人记录。"),
-        ("03", "服务交付", "账号隔离、可取消的流式对话、进程内 MCP 与独立备份恢复。",
-         "默认无需模型密钥。工作流覆盖 8 类文档样例、浏览器操作、非 root 容器和新数据卷恢复。"),
+        ("01", "长期记忆", "跨会话保存偏好和目标。用户点选后，服务端核对归属、状态和版本。",
+         "从习惯提取可用时段，单独填入计划。对话可流式生成、取消，记忆原文按次授权。"),
+        ("02", "规划与执行", "模型拆解目标，服务端校验步骤、避开时间冲突并给出预览。",
+         "确认后用 SQLite 事务写入待办。重复确认不新增副本，改期保留已完成步骤，交付时同步保存笔记。"),
+        ("03", "验证与恢复", "用真实模型走通 3 次请求，核验 3 条待办、1 项完成、1 篇笔记。",
+         "用虚构账号复测并发提交、过期预览和失败回滚。干净安装后恢复备份，核对数据和旧会话失效。"),
     ]
     for index, (num, title, first, second) in enumerate(sections):
-        top = 514 + 64 * index
+        top = 529 + 62 * index
         rule(top - 18)
         text(left, top, num, 10.3, strong=True, color=BLUE)
         text(left + 23, top, title, 10.7, strong=True, color=NAVY)
         text(left + 92, top, first, 10.2, color=TEXT)
         text(left + 23, top + 22, second, 9.4, color=QUIET)
 
-    rule(690)
-    text(left, 711, "指标来自公开的虚构开发样例，仅用于回归测试。项目不提供诊断或处方。", 9.0, color=QUIET)
+    rule(696)
+    text(left, 716, "结果来自虚构数据和单次网关抽测。执行范围限于应用内待办和笔记。", 9.0, color=QUIET)
     text(left, 747, "查看源码与演示", 13.3, strong=True, color=NAVY)
     text(left, 769, "GitHub 项目", 10, color=BLUE, strong=True, link=HOME)
     text(left + 96, 769, "离线演示 ZIP", 10, color=BLUE, strong=True, link=DEMO)
     text(left + 196, 769, "评测与复现", 10, color=BLUE, strong=True, link=QUALITY)
-    text(left, 792, "github.com/18haventgirl/Aide/tree/feature/aide-evidence-studio", 9.4, color=QUIET, link=HOME)
+    text(left, 792, "github.com/18haventgirl/Aide/tree/feature/aide-personal-agent", 9.4, color=QUIET, link=HOME)
 
-    size = 116
+    size = 111
     code = QrCodeWidget(HOME, barLevel="L", barWidth=size, barHeight=size, barBorder=4)
     drawing = Drawing(size, size)
     drawing.add(code)

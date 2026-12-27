@@ -1,5 +1,19 @@
 # 版本记录
 
+## 3.0.0 · 2026-12-27
+
+[个人助理分支](https://github.com/18haventgirl/Aide/tree/feature/aide-personal-agent) · [离线体验](demo/Aide-demo.zip) · [产品目标](docs/personal-agent.md) · [验证记录](docs/quality.md)
+
+从 `feature/aide-evidence-studio` 的 `fceca13` 继续，保留健康档案。首次访问可试用独立的个人助理示例，登录后进入「今天」。
+
+- **长期记忆**。支持四类信息、置顶、停用、遗忘、版本校验和跨会话选用。可在本机提取专注时段，再由用户决定是否填入。
+- **行动计划**。目标经 AI、模板或手动拆分后进入时间预览。批准后写入真实待办。允许重排剩余步骤、撤回未变动的批次、保存笔记并完成任务。
+- **主动跟进**。根据进度和时间给出一条下一步建议，允许静音当天。支持日历文件导出和可选提醒，不会直接写外部日历。
+- **界面**。统一登录、首页、对话、计划和记忆的桌面与窄屏布局。支持七日历、时间线、快捷搜索、可收起侧栏、回复转计划和保存记忆。
+- **测试与交付**。新增个人助理全流程、真实模型限额抽测、并发与数据恢复检查。更新可断网的 HTML、便携包和 Docker 构建。
+
+升级前先备份。用同一份新版本服务端和前端，启动后创建新表。旧对话、笔记和病历不会自动转为记忆。此版本采用单进程 SQLite，默认数据库和备份未加密。切换版本时先停止旧实例，保留备份与原始数据目录。
+
 ## 2.0.0 · 2026-12-27
 
 开发分支 [`feature/aide-evidence-studio`](https://github.com/18haventgirl/Aide/tree/feature/aide-evidence-studio) · [下载演示](demo/Aide-demo.zip) · [升级和恢复手册](docs/deployment.md) · [可复现结果](docs/quality.md)
