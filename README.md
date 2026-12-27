@@ -93,7 +93,7 @@ Windows 源码版安装 Python 3.11 和 Node.js 24.14+ 后，可在仓库根目�
 
 ### 启用智能对话
 
-按[配置指南](docs/deployment.md#单独运行智能对话)准备 Python 依赖、前端、个人账号和你授权的兼容网关。使用下列命令时以服务端隐藏输入方式提供密钥，保管库已注入环境变量时可省略 `--ask-key`。
+按[配置指南](docs/deployment.md#单独运行智能对话)准备 Python 依赖、前端、个人账号和你授权的兼容网关。使用下列命令时以服务端隐藏输入方式提供密钥，保管库已注入环境变量时可省略 `--ask-key`。Windows 也支持[按账号加密保存密钥](docs/deployment.md#windows-加密保存网关密钥)。
 
 ```bash
 python scripts/assistant.py --endpoint https://gateway.example/v1 --model tool-model --text-model text-model --ask-key

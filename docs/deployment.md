@@ -164,6 +164,21 @@ py -3.11 -m venv .venv-assistant
 - 发送失败或停止时，可以点「重新编辑」将原消息放回空输入框，再手动发送。系统保留已写入的提问，后续模型上下文只带完整问答和当前提问。停止无法撤销已执行的工具操作，重试前请先核对笔记、待办等记录。
 - 对话适配器不跟随上游重定向，也不自动重试计费请求。一次对话可能包含多次工具调用与模型请求。密钥更换后需要重启进程。可按[对话回归说明](quality.md#真实网关的可选验证)分别检查测试上游和真实网关。
 
+### Windows 加密保存网关密钥
+
+在同一台电脑上重复联调时，可以选择把一个密钥保存在当前 Windows 账号里。此选项需要上文单独运行智能对话所用的 Python 环境。把示例地址替换成**包含 API 路径**的 HTTPS 地址，保存时按提示在终端隐藏输入。
+
+```powershell
+.\.venv-assistant\Scripts\python.exe scripts/windows_key.py save --endpoint https://gateway.example/v1
+.\.venv-assistant\Scripts\python.exe scripts/windows_key.py check --endpoint https://gateway.example/v1
+.\.venv-assistant\Scripts\python.exe scripts/assistant.py --endpoint https://gateway.example/v1 --model your-model --text-model your-text-model --stored-key
+```
+
+- `check` 在本机校验可读取性，不连接网关、不打印密钥。之后启动时只需最后一行。真实网关自检同样可以用 `--stored-key` 替换 `--ask-key`。
+- 保存位置为 `%LOCALAPPDATA%\Aide\Credentials\<摘要>.dpapi`。使用 [Windows DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) 的当前用户范围，文件名和保护上下文都包含 API 基址的区分信息。另一个域名、端口或 API 路径不能直接复用。省略末尾的斜线不影响读取。
+- 这项设置不会写入项目、浏览器或数据库备份，也不与云端保管库同步。当前账号下运行的程序仍可能解密该凭据，服务启动后进程内也需要明文。共用机器、服务器和容器应使用独立服务身份和部署环境的密钥管理功能。
+- 轮换时在网关创建新密钥，使用 `save --replace` 指定同一地址并输入新密钥，执行 `check`，重启服务并验证一次对话。在网关撤销原密钥。如果密钥曾粘贴到聊天、终端命令或日志中，请尽快轮换。数据库和备份仍需单独保护。
+
 ### 启动独立的扩展环境
 
 在仓库根目录构建前端，然后进入 `backend/`。以下为 POSIX shell 例子，Windows 可用相应虚拟环境下的 `Scripts\python.exe`。为扩展环境指定全新的数据目录。
