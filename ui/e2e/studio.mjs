@@ -240,9 +240,17 @@ try {
     await screenshot('pdf-review');
   }
 
-  log('Logout revokes session and clears in-memory evidence');
+  log('A second tab pins the current identity, then both tabs clear on logout');
+  const otherTab = await context.newPage();
+  const snapshotRequest = otherTab.waitForRequest(request => new URL(request.url()).pathname === '/api/evidence');
+  await otherTab.goto(base + '/workspace');
+  await visible(otherTab.getByText(/2 条记录/));
+  assert.equal((await snapshotRequest).headers()['x-aide-expected-user'], String(user.user_id));
   await click('退出登录');
   await visible(page.getByText('虚构示例', {exact: true}).or(page.getByLabel('用户名')));
+  await visible(otherTab.getByLabel('用户名'));
+  assert.equal(await otherTab.getByText(/人工核对的示例过敏史|虚构晨间测量/).count(), 0);
+  await otherTab.close();
   assert.equal((await page.request.get(base + '/api/evidence')).status(), 401);
   assert.deepEqual(sockets, []);
   assert.deepEqual(offsite, []);

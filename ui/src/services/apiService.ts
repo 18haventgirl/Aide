@@ -58,7 +58,11 @@ const apiClient: AxiosInstance = axios.create({
 apiClient.interceptors.request.use(config => {
   const token = AuthManager.getToken();
   if (token) config.headers.Authorization = 'Bearer ' + token;
-  if (typeof document !== 'undefined') config.headers.set('X-Aide-Session', 'cookie');
+  if (typeof document !== 'undefined') {
+    config.headers.set('X-Aide-Session', 'cookie');
+    const owner = AuthManager.expectedOwner();
+    if (owner && !token && config.url !== API_ENDPOINTS.AUTH.LOGIN) config.headers.set('X-Aide-Expected-User', owner);
+  }
   return config;
 });
 

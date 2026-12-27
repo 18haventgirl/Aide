@@ -48,7 +48,13 @@ def get_token_from_request(request: HTTPConnection) -> str | None:
 
 
 def get_current_user_optional(request: Request) -> dict[str, Any] | None:
-    return auth_service.verify_token(get_token_from_request(request))
+    user = auth_service.verify_token(get_token_from_request(request))
+    # A different tab can replace the cookie while a form is open. The tab
+    # may narrow a session to its expected owner, never select an account.
+    expected = request.headers.get("x-aide-expected-user")
+    if user is not None and expected is not None and str(user["user_id"]) != expected:
+        raise AuthenticationError("登录账号已更换，请重新登录")
+    return user
 
 
 def get_current_user(request: Request) -> dict[str, Any]:

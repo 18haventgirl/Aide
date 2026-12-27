@@ -79,6 +79,22 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/auth/me").status_code, 401)
         self.assertEqual(self.client.post("/api/auth/refresh").status_code, 401)
 
+    def test_stale_tab_cannot_read_mutate_extend_or_end_the_replacement_session(self):
+        self.login(browser=True)
+        stale = {"X-Aide-Expected-User": self.user["user_id"]}
+        self.assertEqual(self.client.get("/api/evidence", headers=stale).status_code, 200)
+        self.login("other-owner", self.password + "2", browser=True)
+        for method, path in [("GET", "/api/evidence"), ("GET", "/api/auth/me"),
+                             ("POST", "/api/admin/cache/clear"), ("POST", "/api/auth/refresh"),
+                             ("POST", "/api/auth/logout")]:
+            with self.subTest(path=path):
+                response = self.client.request(method, path, headers=stale)
+                self.assertEqual(response.status_code, 401)
+                self.assertNotIn("set-cookie", response.headers)
+        self.assertEqual(self.client.get("/api/auth/me").json()["user_info"], self.other)
+        self.client.cookies.clear()
+        self.assertEqual(self.client.get("/api/evidence", headers=stale).status_code, 401)
+
     def test_permission_and_owner_boundaries(self):
         self.login(browser=True)
         self.assertEqual(self.client.post("/api/admin/cache/clear").status_code, 403)

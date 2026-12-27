@@ -7,7 +7,7 @@ from collections import OrderedDict, deque
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
-from core.auth_core import CurrentUser, Token, auth_service, invalid_credentials_response, success_response
+from core.auth_core import CurrentUser, CurrentUserOptional, Token, auth_service, invalid_credentials_response, success_response
 from core.auth_core.middleware import AuthenticationError, cookie_name, get_token_from_request, production
 
 auth_router = APIRouter(prefix="/auth", tags=["认证"])
@@ -78,14 +78,14 @@ def login(request: Request, login_request: LoginRequest):
 
 
 @auth_router.post("/logout")
-def logout(request: Request, response: Response):
+def logout(request: Request, response: Response, _user: dict | None = CurrentUserOptional):
     auth_service.logout(get_token_from_request(request))
     response.delete_cookie(cookie_name(), path="/", secure=production(), httponly=True, samesite="strict")
     return {"success": True, "message": "已退出"}
 
 
 @auth_router.post("/refresh")
-def refresh_token(request: Request):
+def refresh_token(request: Request, _user: dict = CurrentUser):
     token = get_token_from_request(request)
     refreshed = auth_service.refresh_token(token) if token else None
     if refreshed is None:

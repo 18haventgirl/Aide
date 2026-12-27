@@ -19,7 +19,6 @@ const MedicalRecordParser = lazy(() => import('../components/medical-record-pars
 /* ================================================================
    Session Persistence Helpers
    ================================================================ */
-const STORAGE_KEY = 'current_conversation_id';
 const SIDEBAR_WIDTH_KEY = 'aide.sidebarWidth';
 const DEFAULT_SIDEBAR_WIDTH = 222;
 const MIN_SIDEBAR_WIDTH = 200;
@@ -37,27 +36,20 @@ const restoreSidebarWidth = () => {
   } catch { return DEFAULT_SIDEBAR_WIDTH; }
 };
 
-const saveConversationId = (id: string | null) => {
-  try {
-    if (id) localStorage.setItem(STORAGE_KEY, id);
-    else localStorage.removeItem(STORAGE_KEY);
-  } catch { /* noop */ }
-};
-
-const restoreConversationId = (): string | null => {
-  try { return localStorage.getItem(STORAGE_KEY); } catch { return null; }
-};
-
-const clearPersistedSession = () => {
-  try { localStorage.removeItem(STORAGE_KEY); } catch { /* noop */ }
-};
-
 /* ================================================================
    Dashboard Component
    ================================================================ */
 const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
   const dispatch = useAppDispatch();
   const { user, token } = useAppSelector((s) => s.auth);
+
+  const conversationKey = 'aide.conversation.' + user?.user_id;
+  const saveConversationId = useCallback((id: string | null) => {
+    try {
+      if (id) sessionStorage.setItem(conversationKey, id);
+      else sessionStorage.removeItem(conversationKey);
+    } catch { /* History remains accessible from the conversation picker. */ }
+  }, [conversationKey]);
 
   /* ---- UI state ---- */
   const [workspace, setWorkspace] = useState<Page>('overview');
@@ -172,14 +164,15 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
 
   useEffect(() => {
     if (!chatEnabled || !user || !token) return;
-    const saved = restoreConversationId();
+    let saved: string | null = null;
+    try { saved = sessionStorage.getItem(conversationKey); } catch { /* Optional tab hint. */ }
     if (saved) {
       conversationIdRef.current = saved;
       setConversationId(saved);
       void loadHistory(saved);
     }
     return () => historyRequest.invalidate();
-  }, [chatEnabled, user, token, loadHistory, historyRequest]);
+  }, [chatEnabled, user, token, loadHistory, historyRequest, conversationKey]);
 
   /* ---- WebSocket ---- */
   useEffect(() => {
@@ -307,7 +300,7 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
       ws.off('conversation_switched', onSwitched);
       ws.disconnect();
     };
-  }, [chatEnabled, user, token]);
+  }, [chatEnabled, user, token, saveConversationId]);
 
   /* ---- Actions ---- */
   const handleSelectConversation = useCallback(async (cid: string) => {
@@ -330,7 +323,7 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
     else ws?.setConversationId(cid);
     setMessages([]); setIsLoading(false); setStreamingResponse('');
     await loadHistory(cid);
-  }, [loadHistory, historyRequest, isLoading]);
+  }, [loadHistory, historyRequest, isLoading, saveConversationId]);
 
   const handleSendMessage = useCallback(async (content: string, mode: 'general' | 'medical' = 'general') => {
     if (!content.trim() || isLoading) return;
@@ -346,7 +339,7 @@ const Dashboard: React.FC<{ demo: boolean }> = ({ demo }) => {
   }, [isLoading]);
 
   const handleLogout = () => {
-    clearPersistedSession();
+    saveConversationId(null);
     dispatch(logout());
   };
 

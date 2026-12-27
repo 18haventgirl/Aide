@@ -34,6 +34,7 @@ export class WebSocketService {
   private ws: WebSocket | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempts = 0;
+  private welcomeTimer?: ReturnType<typeof setTimeout>;
   private pendingConnection: Promise<void> | null = null;
   private rejectConnection: ((error: Error) => void) | null = null;
   private _status: WebSocketConnectionStatus = 'disconnected';
@@ -63,8 +64,8 @@ export class WebSocketService {
   private setStatus(status: WebSocketConnectionStatus) { this._status = status; this.emit('status', status); }
 
   connect(): Promise<void> {
-    if (this.ws?.readyState === WebSocket.OPEN) return Promise.resolve();
     if (this.pendingConnection) return this.pendingConnection;
+    if (this.status === 'connected' && this.ws?.readyState === WebSocket.OPEN) return Promise.resolve();
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
     const url = new URL('/ws', window.location.origin);
@@ -76,26 +77,45 @@ export class WebSocketService {
     this.setStatus('connecting');
     this.pendingConnection = new Promise<void>((resolve, reject) => {
       this.rejectConnection = reject;
-      socket.onopen = () => {
+      // A browser socket can open before the server sends the verified
+      // account. Until that welcome arrives allow no chat or history traffic.
+      this.welcomeTimer = setTimeout(() => {
         if (this.ws !== socket) return;
-        this.pendingConnection = null; this.rejectConnection = null;
-        this.setStatus('connected'); resolve();
-      };
+        reject(new Error('等待身份确认超时'));
+        socket.close(4000, 'Welcome timeout');
+      }, 30_000);
       socket.onmessage = event => {
         if (this.ws !== socket) return;
         try {
           const raw: unknown = JSON.parse(event.data);
-          if (isRecord(raw) && typeof raw.type === 'string') this.handleMessage({ type: raw.type, content: raw.content });
+          if (!isRecord(raw) || typeof raw.type !== 'string') return;
+          if (raw.type === 'connect' || raw.type === 'connected') {
+            if (this.status !== 'connecting') return;
+            const info = isRecord(raw.content) ? raw.content.user_info : undefined;
+            if (!isRecord(info) || info.user_id !== this._userId) {
+              clearTimeout(this.welcomeTimer);
+              this.setStatus('error');
+              socket.close(4003, 'Account changed');
+              return;
+            }
+            clearTimeout(this.welcomeTimer);
+            this.pendingConnection = null; this.rejectConnection = null;
+            this.setStatus('connected');
+            resolve();
+          }
+          if (this.status === 'connected') this.handleMessage({ type: raw.type, content: raw.content });
         } catch { this.emit('error', { error: '无法读取服务端消息' }); }
       };
       socket.onerror = () => {
         if (this.ws !== socket) return;
+        clearTimeout(this.welcomeTimer);
         this.setStatus('error');
         this.pendingConnection = null; this.rejectConnection = null;
         reject(new Error('WebSocket连接失败'));
       };
       socket.onclose = event => {
         if (this.ws !== socket) return;
+        clearTimeout(this.welcomeTimer);
         this.ws = null;
         this.pendingConnection = null; this.rejectConnection = null;
         this.setStatus('disconnected');
@@ -111,6 +131,7 @@ export class WebSocketService {
   }
 
   disconnect() {
+    clearTimeout(this.welcomeTimer);
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
     const socket = this.ws;
@@ -121,7 +142,7 @@ export class WebSocketService {
     this.setStatus('disconnected');
   }
   send(message: WebSocketMessage): boolean {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    if (this.status !== 'connected' || !this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
     this.ws.send(JSON.stringify(message));
     return true;
   }

@@ -206,7 +206,14 @@ class FakeSocket {
   readyState = 0;
   sent = [];
   constructor(url) { this.url = url; FakeSocket.instances.push(this); }
-  open() { this.readyState = 1; this.onopen?.({}); }
+  open(welcome = true) {
+    this.readyState = 1;
+    this.onopen?.({});
+    if (welcome) this.welcome();
+  }
+  welcome(owner = 'user-a') {
+    this.receive({ type: 'connect', content: { connection_id: 'c1', user_info: { user_id: owner } } });
+  }
   close(code = 1000) { this.readyState = 3; this.onclose?.({ code }); }
   send(value) { this.sent.push(JSON.parse(value)); }
   receive(value) { this.onmessage?.({ data: JSON.stringify(value) }); }
@@ -224,6 +231,35 @@ test('concurrent connect calls share one connection and retain same-origin proxy
   assert.equal(new URL(latestSocket().url).host, 'localhost:3010');
   assert.equal(new URL(latestSocket().url).search, '');
   latestSocket().open(); await first;
+  service.disconnect();
+});
+
+test('an open socket cannot send until the welcome confirms the same owner', async () => {
+  const service = new app.WebSocketService('user-a');
+  const first = service.connect();
+  const socket = latestSocket();
+  socket.open(false);
+  assert.equal(service.status, 'connecting');
+  assert.equal(service.connect(), first);
+  assert.equal(service.sendChatMessage('too early'), false);
+  const rejected = assert.rejects(first, /认证失败/);
+  socket.welcome('user-b');
+  await rejected;
+  assert.equal(service.status, 'disconnected');
+  assert.deepEqual(socket.sent, []);
+  assert.equal(service.sendChatMessage('wrong owner'), false);
+  service.disconnect();
+});
+
+test('a missing welcome times out and does not enable chat', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const service = new app.WebSocketService('user-a');
+  const pending = service.connect();
+  latestSocket().open(false);
+  const rejected = assert.rejects(pending, /超时/);
+  t.mock.timers.tick(30_001);
+  await rejected;
+  assert.equal(service.sendChatMessage('too late'), false);
   service.disconnect();
 });
 
@@ -257,7 +293,7 @@ test('subscription cleanup removes callbacks and AI errors reach the error liste
   service.on('connected', handler);
   service.on('ai_error', payload => { error = payload.error; });
   const pending = service.connect(); const socket = latestSocket(); socket.open(); await pending;
-  socket.receive({ type: 'connect', content: { connection_id: 'c1' } });
+  socket.welcome();
   assert.equal(connected, 1);
   service.off('connected', handler);
   socket.receive({ type: 'connect', content: { connection_id: 'c2' } });
@@ -298,12 +334,22 @@ test('repeated backend initialization failures stop after five reconnect attempt
   const before = FakeSocket.instances.length;
   for (let retry = 0; retry < 5; retry += 1) {
     t.mock.timers.tick(30000);
-    latestSocket().open();
+    latestSocket().open(false); // Transport accepted, backend initialization still pending.
     latestSocket().close(1011);
   }
   t.mock.timers.tick(60000);
   assert.equal(FakeSocket.instances.length, before + 5);
   service.disconnect();
+});
+
+test('a late response in an old tab cannot erase a new account hint', () => {
+  app.AuthManager.saveAuth({ token_type: 'cookie', expires_in: 7200, user_info: user });
+  storage.set('auth_user', JSON.stringify({ ...user, user_id: 'other' }));
+  assert.equal(app.AuthManager.expectedOwner(), user.user_id);
+  app.AuthManager.clearAuth();
+  assert.equal(app.AuthManager.getUser().user_id, 'other');
+  assert.equal(storage.get('aide_cookie_session'), '1');
+  storage.clear();
 });
 
 test('cookie sessions restore a hint without persisting a bearer', async () => {
