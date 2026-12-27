@@ -177,6 +177,7 @@ $RECYCLE.BIN/
 
 # Aide local verification environments
 .venv-core/
+.venv-*/
 .venv-ci/
 .playwright-cli/
 /output/
