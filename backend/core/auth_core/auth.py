@@ -1,348 +1,152 @@
-"""
-认证核心模块
+"""Local accounts. Sessions can be revoked immediately, including after refresh."""
 
-提供JWT令牌生成、验证和用户认证相关功能
-"""
+from __future__ import annotations
 
-import os
-from datetime import datetime, timedelta
-from typing import Optional, Dict, Any, Union
+import hashlib
+import re
+import secrets
+from datetime import datetime, timedelta, timezone
 
-from fastapi import HTTPException, status
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from jose import JWTError, jwt
-from passlib.context import CryptContext
-from pydantic import BaseModel
-from dotenv import load_dotenv
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError
+from pydantic import BaseModel, Field
+from sqlalchemy import delete, select, update
+from sqlalchemy.exc import IntegrityError
 
-load_dotenv()
+from service.models.account import Account, LoginSession
 
-# JWT配置
-JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "your-secret-key-here-change-in-production")
-JWT_ALGORITHM = "HS256"
-JWT_ACCESS_TOKEN_EXPIRE_DAYS = 7
-
-# 密码加密上下文
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
-
-# HTTP Bearer 安全方案
-security = HTTPBearer()
+SESSION_SECONDS = 4 * 3600
+MAX_LIFETIME = timedelta(days=7)
+PASSWORDS = PasswordHasher(time_cost=3, memory_cost=32768, parallelism=2)
+# Equalize the work for a missing account and an incorrect password.
+_DUMMY_HASH = PASSWORDS.hash(secrets.token_urlsafe(32))
 
 
-class TokenData(BaseModel):
-    """JWT令牌数据模型"""
-    user_id: Optional[str] = None
-    username: Optional[str] = None
-    email: Optional[str] = None
+def now_utc() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _digest(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _username(value: str) -> str:
+    return value.strip().casefold()
 
 
 class Token(BaseModel):
-    """令牌响应模型"""
-    access_token: str
+    access_token: str = Field(repr=False)
     token_type: str = "bearer"
     expires_in: int
-    user_info: Dict[str, Any]
-
-
-class UserClaims(BaseModel):
-    """用户声明模型"""
-    user_id: str
-    username: str
-    email: str
-    exp: int
-    iat: int
-
-
-class AuthUtils:
-    """认证工具类"""
-    
-    @staticmethod
-    def verify_password(plain_password: str, hashed_password: str) -> bool:
-        """
-        验证密码
-        
-        Args:
-            plain_password: 明文密码
-            hashed_password: 哈希密码
-            
-        Returns:
-            是否验证成功
-        """
-        return pwd_context.verify(plain_password, hashed_password)
-    
-    @staticmethod
-    def get_password_hash(password: str) -> str:
-        """
-        获取密码哈希
-        
-        Args:
-            password: 明文密码
-            
-        Returns:
-            哈希密码
-        """
-        return pwd_context.hash(password)
-    
-    @staticmethod
-    def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
-        """
-        创建访问令牌
-        
-        Args:
-            data: 要编码的数据
-            expires_delta: 过期时间增量
-            
-        Returns:
-            JWT令牌字符串
-        """
-        to_encode = data.copy()
-        if expires_delta:
-            expire = datetime.utcnow() + expires_delta
-        else:
-            expire = datetime.utcnow() + timedelta(days=JWT_ACCESS_TOKEN_EXPIRE_DAYS)
-        
-        to_encode.update({"exp": expire, "iat": datetime.utcnow()})
-        encoded_jwt = jwt.encode(to_encode, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
-        return encoded_jwt
-    
-    @staticmethod
-    def verify_token(token: str) -> Optional[Dict[str, Any]]:
-        """
-        验证令牌
-        
-        Args:
-            token: JWT令牌字符串
-            
-        Returns:
-            解码后的数据或None
-        """
-        try:
-            payload = jwt.decode(token, JWT_SECRET_KEY, algorithms=[JWT_ALGORITHM])
-            return payload
-        except JWTError:
-            return None
-    
-    @staticmethod
-    def decode_token(token: str) -> Optional[UserClaims]:
-        """
-        解码令牌
-        
-        Args:
-            token: JWT令牌字符串
-            
-        Returns:
-            用户声明对象或None
-        """
-        try:
-            payload = jwt.decode(token, JWT_SECRET_KEY, algorithms=[JWT_ALGORITHM])
-            return UserClaims(**payload)
-        except (JWTError, ValueError):
-            return None
-    
-    @staticmethod
-    def get_current_user_from_token(token: str) -> Optional[Dict[str, Any]]:
-        """
-        从令牌获取当前用户信息
-        
-        Args:
-            token: JWT令牌字符串
-            
-        Returns:
-            用户信息字典或None
-        """
-        payload = AuthUtils.verify_token(token)
-        if payload is None:
-            return None
-        
-        user_id = payload.get("user_id")
-        if user_id is None:
-            return None
-        
-        return {
-            "user_id": user_id,
-            "username": payload.get("username"),
-            "email": payload.get("email")
-        }
-    
-    @staticmethod
-    def authenticate_user(username: str, password: str) -> Optional[Dict[str, Any]]:
-        """
-        用户认证（优化版本，使用缓存）
-        
-        Args:
-            username: 用户名
-            password: 密码
-            
-        Returns:
-            用户信息字典或None
-        """
-        # 固定密码验证
-        if password != "admin123456":
-            return None
-
-        # 显式开启的本地测试账号，不依赖外部 JSONPlaceholder 服务。
-        if (
-            os.getenv("NODE_ENV", "development").lower() != "production"
-            and os.getenv("AIDE_ENABLE_LOCAL_TEST_LOGIN", "false").lower() == "true"
-            and username == "admin"
-        ):
-            return {
-                "user_id": "1",
-                "username": "admin",
-                "email": "admin@aide.local",
-                "name": "本地测试用户",
-            }
-        
-        # 使用全局服务管理器获取缓存的用户信息
-        try:
-            from service.service_manager import service_manager
-            
-            # 使用缓存的用户信息查找
-            user_info = service_manager.get_user_cached(
-                user_id=username,  # 使用用户名作为缓存key的一部分
-                username=username
-            )
-            
-            if user_info:
-                return user_info
-            
-            # 如果缓存中没有找到，回退到原始方法
-            from service.services.user_service import UserService
-            user_service = UserService()
-            
-            # 尝试通过用户名查找用户
-            users = user_service.search_users_by_username(username)
-            if not users:
-                # 如果按名称找不到，尝试按邮箱查找
-                users = user_service.search_users_by_email(username)
-            
-            if not users:
-                return None
-            
-            # 取第一个匹配的用户
-            user = users[0]
-            return {
-                "user_id": str(user.id),
-                "username": user.username,
-                "email": user.email,
-                "name": user.name
-            }
-            
-        except Exception as e:
-            # 如果优化版本出错，回退到原始方法
-            from service.services.user_service import UserService
-            user_service = UserService()
-            
-            # 尝试通过用户名查找用户
-            users = user_service.search_users_by_name(username)
-            if not users:
-                # 如果按名称找不到，尝试按邮箱查找
-                users = user_service.search_users_by_email(username)
-            
-            if not users:
-                return None
-            
-            # 取第一个匹配的用户
-            user = users[0]
-            return {
-                "user_id": str(user.id),
-                "username": user.username,
-                "email": user.email,
-                "name": user.name
-            }
+    user_info: dict
 
 
 class AuthService:
-    """认证服务类"""
-    
-    def __init__(self):
-        self.user_service = None
-    
-    def login(self, username: str, password: str) -> Optional[Token]:
-        """
-        用户登录
-        
-        Args:
-            username: 用户名或邮箱
-            password: 密码
-            
-        Returns:
-            令牌对象或None
-        """
-        # 认证用户
-        user = AuthUtils.authenticate_user(username, password)
-        if not user:
+    def __init__(self, db_client=None):
+        self._db = db_client
+
+    @property
+    def db(self):
+        if self._db is not None:
+            return self._db
+        from service.service_manager import service_manager
+        return service_manager.get_db_client()
+
+    def create_account(self, username: str, password: str, role: str = "user") -> dict:
+        username = _username(username)
+        if not re.fullmatch(r"[\w.-]{2,64}", username):
+            raise ValueError("用户名须为 2–64 个字母、数字、中文、点、下划线或短横线")
+        if not 12 <= len(password) <= 256 or not password.strip():
+            raise ValueError("密码须为 12–256 个字符")
+        if role not in {"admin", "user"}:
+            raise ValueError("角色无效")
+        # Do not grant new accounts ownership of the old numbered demo users.
+        user_id = 1_000_000_000 + secrets.randbelow(1_000_000_000)
+        account = Account(id=user_id, username=username, password_hash=PASSWORDS.hash(password), role=role)
+        with self.db.get_session() as session:
+            for table in Account.metadata.sorted_tables:
+                if "user_id" in table.c and session.scalar(
+                    select(table.c.user_id).where(table.c.user_id == user_id).limit(1)
+                ) is not None:
+                    raise ValueError("标识冲突，请重试")
+            session.add(account)
+            try:
+                session.flush()
+            except IntegrityError as exc:
+                raise ValueError("用户名已存在或标识冲突") from exc
+            public = account.public()
+            session.commit()
+            return public
+
+    def reset_password(self, username: str, password: str) -> None:
+        if not 12 <= len(password) <= 256 or not password.strip():
+            raise ValueError("密码须为 12–256 个字符")
+        with self.db.get_session() as session:
+            account = session.scalar(select(Account).where(Account.username == _username(username)))
+            if account is None:
+                raise ValueError("用户不存在")
+            account.password_hash = PASSWORDS.hash(password)
+            session.execute(delete(LoginSession).where(LoginSession.user_id == account.id))
+            session.commit()
+
+    def login(self, username: str, password: str) -> Token | None:
+        with self.db.get_session() as session:
+            account = session.scalar(select(Account).where(Account.username == _username(username)))
+            encoded = account.password_hash if account else _DUMMY_HASH
+            try:
+                PASSWORDS.verify(encoded, password)
+            except (VerificationError, InvalidHashError):
+                return None
+            if account is None or not account.enabled:
+                return None
+            if PASSWORDS.check_needs_rehash(encoded):
+                account.password_hash = PASSWORDS.hash(password)
+            token = secrets.token_urlsafe(32)
+            now = now_utc()
+            session.execute(delete(LoginSession).where(LoginSession.expires_at <= now))
+            session.add(LoginSession(digest=_digest(token), user_id=account.id,
+                                     expires_at=now + timedelta(seconds=SESSION_SECONDS),
+                                     deadline=now + MAX_LIFETIME))
+            public = account.public()
+            session.commit()
+            return Token(access_token=token, expires_in=SESSION_SECONDS, user_info=public)
+
+    def verify_token(self, token: str | None) -> dict | None:
+        if not token or len(token) > 256:
             return None
-        
-        # 创建令牌数据
-        token_data = {
-            "user_id": user["user_id"],
-            "username": user["username"],
-            "email": user["email"]
-        }
-        
-        # 创建访问令牌
-        access_token = AuthUtils.create_access_token(data=token_data)
-        
-        # 计算过期时间
-        expires_in = int(timedelta(days=JWT_ACCESS_TOKEN_EXPIRE_DAYS).total_seconds())
-        
-        return Token(
-            access_token=access_token,
-            token_type="bearer",
-            expires_in=expires_in,
-            user_info=user
-        )
-    
-    def verify_token(self, token: str) -> Optional[Dict[str, Any]]:
-        """
-        验证令牌（优化版本，使用缓存）
-        
-        Args:
-            token: JWT令牌字符串
-            
-        Returns:
-            用户信息字典或None
-        """
-        try:
-            # 使用服务管理器的缓存验证
-            from service.service_manager import service_manager
-            return service_manager.verify_token_cached(token)
-        except Exception:
-            # 如果缓存验证失败，回退到原始方法
-            return AuthUtils.get_current_user_from_token(token)
-    
-    def refresh_token(self, token: str) -> Optional[Token]:
-        """
-        刷新令牌
-        
-        Args:
-            token: 当前令牌
-            
-        Returns:
-            新的令牌对象或None
-        """
-        user = self.verify_token(token)
-        if not user:
-            return None
-        
-        # 重新生成令牌
-        token_data = {
-            "user_id": user["user_id"],
-            "username": user["username"],
-            "email": user["email"]
-        }
-        
-        access_token = AuthUtils.create_access_token(data=token_data)
-        expires_in = int(timedelta(days=JWT_ACCESS_TOKEN_EXPIRE_DAYS).total_seconds())
-        
-        return Token(
-            access_token=access_token,
-            token_type="bearer",
-            expires_in=expires_in,
-            user_info=user
-        )
+        with self.db.get_session() as session:
+            account = session.scalar(select(Account).join(LoginSession).where(
+                LoginSession.digest == _digest(token), LoginSession.expires_at > now_utc(),
+                Account.enabled.is_(True)))
+            return account.public() if account else None
+
+    def refresh_token(self, token: str) -> Token | None:
+        """Extend the existing server-side session, never revive a logged-out session."""
+        now = now_utc()
+        with self.db.get_session() as session:
+            pair = session.execute(select(Account, LoginSession).join(LoginSession).where(
+                LoginSession.digest == _digest(token), LoginSession.expires_at > now,
+                Account.enabled.is_(True))).first()
+            if pair is None:
+                return None
+            account, state = pair
+            seconds = min(SESSION_SECONDS, int((state.deadline - now).total_seconds()))
+            if seconds < 1:
+                return None
+            changed = session.execute(update(LoginSession).where(
+                LoginSession.digest == state.digest, LoginSession.expires_at > now,
+            ).values(expires_at=now + timedelta(seconds=seconds)))
+            if not changed.rowcount:
+                return None
+            public = account.public()
+            session.commit()
+            return Token(access_token=token, expires_in=seconds, user_info=public)
+
+    def logout(self, token: str | None) -> None:
+        if token:
+            with self.db.get_session() as session:
+                session.execute(delete(LoginSession).where(LoginSession.digest == _digest(token)))
+                session.commit()
 
 
-# 全局认证服务实例
 auth_service = AuthService()

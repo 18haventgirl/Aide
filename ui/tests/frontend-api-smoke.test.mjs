@@ -118,6 +118,10 @@ test('frontend client contracts against the local preview API', { skip: !baseURL
   await t.test('chat receives the server welcome through the frontend proxy', {
     skip: process.env.AIDE_SMOKE_WS === '1' ? false : 'Set AIDE_SMOKE_WS=1 with the local MCP service running',
   }, async () => {
+    const { WebSocket: NodeSocket } = await import('ws');
+    globalThis.WebSocket = class extends NodeSocket {
+      constructor(url) { super(url, { headers: { Authorization: 'Bearer ' + api.AuthManager.getToken() } }); }
+    };
     const socket = new api.WebSocketService(userId, username, undefined, api.AuthManager.getToken());
     const welcome = Promise.withResolvers();
     socket.on('connected', welcome.resolve);

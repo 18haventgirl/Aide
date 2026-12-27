@@ -127,7 +127,7 @@ class DatabaseClient:
             yield session
         except Exception as e:
             session.rollback()
-            logger.error(f"会话操作失败，已回滚: {e}")
+            logger.debug("数据库事务已回滚 (%s)", type(e).__name__)
             raise
         finally:
             session.close()

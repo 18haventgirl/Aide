@@ -204,7 +204,7 @@ async def complete_todo(
             return internal_error_response("无权完成此待办事项")
         
         # 标记为完成
-        success = todo_service.complete_todo(todo_id)
+        success = todo_service.complete_todo(todo_id, owner_id=user_id)
         
         if not success:
             return internal_error_response("完成待办事项失败")
@@ -276,7 +276,7 @@ async def uncomplete_todo(
             return internal_error_response("无权操作此待办事项")
         
         # 取消完成状态
-        success = todo_service.uncomplete_todo(todo_id)
+        success = todo_service.uncomplete_todo(todo_id, owner_id=user_id)
         
         if not success:
             return internal_error_response("取消完成状态失败")
@@ -587,7 +587,7 @@ async def update_todo(
             update_data['note_id'] = request.note_id
         
         # 更新待办事项
-        success = todo_service.update_todo(todo_id, **update_data)
+        success = todo_service.update_todo(todo_id, owner_id=user_id, **update_data)
         
         if not success:
             return internal_error_response("更新待办事项失败")
@@ -659,7 +659,7 @@ async def delete_todo(
             return internal_error_response("无权删除此待办事项")
         
         # 删除待办事项
-        success = todo_service.delete_todo(todo_id)
+        success = todo_service.delete_todo(todo_id, owner_id=user_id)
         
         if not success:
             return internal_error_response("删除待办事项失败")

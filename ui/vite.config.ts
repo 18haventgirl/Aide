@@ -23,26 +23,19 @@ export default defineConfig({
     proxy: {
       '/api/medical-documents': {
         target: apiTarget.origin,
-        changeOrigin: true,
+        changeOrigin: false,
         timeout: 180000,
         proxyTimeout: 180000,
       },
       '/api': {
         target: apiTarget.origin,
-        changeOrigin: true,
-        secure: false,
+        changeOrigin: false,
         timeout: 10000,
-        headers: {
-          'Access-Control-Allow-Origin': '*',
-          'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-        }
       },
       '/ws': {
         target: apiTarget.origin.replace(/^http/, 'ws'),
         ws: true,
-        changeOrigin: true,
-        secure: false,
+        changeOrigin: false,
         timeout: 10000
       }
     }

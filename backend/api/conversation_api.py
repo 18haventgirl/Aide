@@ -40,6 +40,9 @@ async def delete_conversation(
         raise HTTPException(status_code=403, detail="无权删除其他用户的会话")
     if not conversation_service.delete_conversation_by_id_str(conversation_id_str, user_id=conversation.user_id):
         raise HTTPException(status_code=500, detail="删除会话失败")
+    from core.runtime import agents_enabled
+    if not agents_enabled():
+        return {"success": True, "message": "会话及其消息已删除"}
     from core.performance_manager import performance_manager
     if not await performance_manager.evict_conversation(conversation.user_id, conversation_id_str):
         logger.error("删除后清除会话缓存失败: %s", conversation_id_str)

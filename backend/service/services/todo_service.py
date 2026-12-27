@@ -29,7 +29,7 @@ class TodoService:
             db_client: 数据库客户端，如果未提供则创建新实例
         """
         self.db_client = db_client or DatabaseClient()
-        self.user_service = UserService()
+        self.user_service = UserService(self.db_client)
         
         # 确保数据库初始化
         if not self.db_client._initialized:
@@ -152,7 +152,7 @@ class TodoService:
     
     def update_todo(self, todo_id: int, title: Optional[str] = None,
                    description: Optional[str] = None, priority: Optional[str] = None,
-                   due_date: Optional[datetime] = None, note_id: Optional[int] = None) -> Optional[Todo]:
+                   due_date: Optional[datetime] = None, note_id: Optional[int] = None, *, owner_id: Optional[int] = None) -> Optional[Todo]:
         """
         更新待办事项
         
@@ -169,7 +169,10 @@ class TodoService:
         """
         try:
             with self.db_client.get_session() as session:
-                todo = session.query(Todo).filter(Todo.id == todo_id).first()
+                query = session.query(Todo).filter(Todo.id == todo_id)
+                if owner_id is not None:
+                    query = query.filter(Todo.user_id == owner_id)
+                todo = query.first()
                 
                 if not todo:
                     return None
@@ -203,7 +206,7 @@ class TodoService:
             print(f"更新待办事项失败: {e}")
             return None
     
-    def delete_todo(self, todo_id: int) -> bool:
+    def delete_todo(self, todo_id: int, *, owner_id: Optional[int] = None) -> bool:
         """
         删除待办事项
         
@@ -215,7 +218,10 @@ class TodoService:
         """
         try:
             with self.db_client.get_session() as session:
-                todo = session.query(Todo).filter(Todo.id == todo_id).first()
+                query = session.query(Todo).filter(Todo.id == todo_id)
+                if owner_id is not None:
+                    query = query.filter(Todo.user_id == owner_id)
+                todo = query.first()
                 
                 if todo:
                     session.delete(todo)
@@ -227,7 +233,7 @@ class TodoService:
             print(f"删除待办事项失败: {e}")
             return False
     
-    def complete_todo(self, todo_id: int) -> bool:
+    def complete_todo(self, todo_id: int, *, owner_id: Optional[int] = None) -> bool:
         """
         完成待办事项
         
@@ -239,7 +245,10 @@ class TodoService:
         """
         try:
             with self.db_client.get_session() as session:
-                todo = session.query(Todo).filter(Todo.id == todo_id).first()
+                query = session.query(Todo).filter(Todo.id == todo_id)
+                if owner_id is not None:
+                    query = query.filter(Todo.user_id == owner_id)
+                todo = query.first()
                 
                 if todo:
                     todo.mark_completed()
@@ -251,7 +260,7 @@ class TodoService:
             print(f"完成待办事项失败: {e}")
             return False
     
-    def uncomplete_todo(self, todo_id: int) -> bool:
+    def uncomplete_todo(self, todo_id: int, *, owner_id: Optional[int] = None) -> bool:
         """
         取消完成待办事项
         
@@ -263,7 +272,10 @@ class TodoService:
         """
         try:
             with self.db_client.get_session() as session:
-                todo = session.query(Todo).filter(Todo.id == todo_id).first()
+                query = session.query(Todo).filter(Todo.id == todo_id)
+                if owner_id is not None:
+                    query = query.filter(Todo.user_id == owner_id)
+                todo = query.first()
                 
                 if todo:
                     todo.mark_pending()

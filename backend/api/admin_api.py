@@ -9,7 +9,7 @@ from typing import Dict, Any
 from fastapi import APIRouter
 
 # 导入认证核心模块
-from core.auth_core import CurrentUser
+from core.auth_core import AdminUser
 
 # 导入服务管理器
 from service.service_manager import service_manager
@@ -25,7 +25,7 @@ admin_router = APIRouter(prefix="/admin", tags=["管理员"])
 # =========================
 
 @admin_router.post("/cache/clear")
-async def clear_cache(current_user: Dict[str, Any] = CurrentUser):
+async def clear_cache(current_user: Dict[str, Any] = AdminUser):
     """清理所有缓存（管理员功能）"""
     try:
         # 清理服务管理器缓存
@@ -43,12 +43,12 @@ async def clear_cache(current_user: Dict[str, Any] = CurrentUser):
         logger.error(f"清理缓存失败: {e}")
         return {
             "success": False,
-            "message": f"清理缓存失败: {str(e)}"
+            "message": "清理缓存失败"
         }
 
 
 @admin_router.post("/cache/cleanup")
-async def cleanup_expired_cache(current_user: Dict[str, Any] = CurrentUser):
+async def cleanup_expired_cache(current_user: Dict[str, Any] = AdminUser):
     """清理过期缓存（管理员功能）"""
     try:
         # 清理过期缓存
@@ -66,5 +66,5 @@ async def cleanup_expired_cache(current_user: Dict[str, Any] = CurrentUser):
         logger.error(f"清理过期缓存失败: {e}")
         return {
             "success": False,
-            "message": f"清理过期缓存失败: {str(e)}"
+            "message": "清理过期缓存失败"
         } 

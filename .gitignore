@@ -175,6 +175,14 @@ $RECYCLE.BIN/
 # 日志文件 (Log files)
 *.log
 
+# Aide local verification environments
+.venv-core/
+.venv-ci/
+.playwright-cli/
+output/playwright/
+*.sqlite-*
+*.db-*
+
 # 临时文件 (Temporary files)
 *.tmp
 *.temp

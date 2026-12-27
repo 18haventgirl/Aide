@@ -59,7 +59,7 @@ ERROR_CODE_TO_HTTP_STATUS = {
     
     # 业务错误码默认映射
     ErrorCode.AUTH_FAILED: 401,
-    ErrorCode.INVALID_CREDENTIALS: 200,  # 登录失败返回200+业务错误码，避免触发路由守卫
+    ErrorCode.INVALID_CREDENTIALS: 401,
     ErrorCode.TOKEN_EXPIRED: 401,
     ErrorCode.TOKEN_INVALID: 401,
     ErrorCode.USER_NOT_FOUND: 404,

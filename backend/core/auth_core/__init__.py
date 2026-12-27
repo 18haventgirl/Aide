@@ -5,17 +5,7 @@
 """
 
 # 认证相关
-from .auth import (
-    AuthUtils,
-    AuthService,
-    Token,
-    TokenData,
-    UserClaims,
-    auth_service,
-    JWT_SECRET_KEY,
-    JWT_ALGORITHM,
-    JWT_ACCESS_TOKEN_EXPIRE_DAYS
-)
+from .auth import AuthService, Token, auth_service
 
 # 中间件相关
 from .middleware import (
@@ -27,7 +17,7 @@ from .middleware import (
     verify_user_permission,
     require_permission,
     CurrentUser,
-    CurrentUserOptional
+    CurrentUserOptional, AdminUser
 )
 
 # API响应相关
@@ -49,15 +39,9 @@ from .api_response import (
 
 __all__ = [
     # 认证
-    "AuthUtils",
     "AuthService", 
     "Token",
-    "TokenData",
-    "UserClaims",
     "auth_service",
-    "JWT_SECRET_KEY",
-    "JWT_ALGORITHM", 
-    "JWT_ACCESS_TOKEN_EXPIRE_DAYS",
     
     # 中间件
     "AuthenticationError",
@@ -68,7 +52,7 @@ __all__ = [
     "verify_user_permission",
     "require_permission",
     "CurrentUser",
-    "CurrentUserOptional",
+    "CurrentUserOptional", "AdminUser",
     
     # API响应
     "ErrorCode",

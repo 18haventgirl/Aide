@@ -11,13 +11,14 @@ import os
 from typing import Optional, Dict, Any, List
 from datetime import datetime
 from uuid import uuid4
-from asyncio import Queue, create_task
+from asyncio import create_task
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, HTTPException, Query
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, HTTPException
 from pydantic import BaseModel
 
 # 导入认证核心模块
-from core.auth_core import CurrentUser
+from core.auth_core import AdminUser, auth_service
+from core.auth_core.middleware import get_token_from_request, trusted_origin
 
 # 导入服务管理器
 from service.service_manager import service_manager
@@ -62,7 +63,7 @@ def _friendly_ai_error(error: Exception) -> str:
         return "无法连接模型 API，请检查 OPENAI_API_BASE_URL、网络连接和代理设置。"
     if "llm provider not provided" in lowered:
         return "模型提供商配置无效，请检查 OPENAI_CHAT_MODEL。"
-    return detail
+    return "模型服务暂时不可用，请稍后再试。"
 
 # 创建WebSocket API路由器
 websocket_router = APIRouter(tags=["WebSocket"])
@@ -110,12 +111,6 @@ class ChatResponse(BaseModel):
     medical_scope: Optional[str] = None
 
 # =========================
-# 全局变量（从main中移过来的）
-# =========================
-# 用户会话映射（保留全局状态跟踪）
-user_conversations: Dict[str, str] = {}
-
-# =========================
 # 辅助函数
 # =========================
 
@@ -124,7 +119,7 @@ def initialize_context(user_id: int) -> PersonalAssistantContext:
     try:
         return performance_manager.get_user_context(user_id)
     except Exception as e:
-        logger.error(f"获取用户上下文失败: {e}")
+        logger.error(f"获取用户上下文失败: {type(e).__name__}")
         # 返回默认上下文
         return PersonalAssistantContext(
             user_id=user_id,
@@ -163,7 +158,7 @@ def _build_agents_list() -> List[Dict[str, Any]]:
             make_agent_dict(assistant_manager.get_medical_agent()),
         ]
     except Exception as e:
-        logger.error(f"构建agent列表失败: {e}")
+        logger.error(f"构建agent列表失败: {type(e).__name__}")
         return []
 
 def _get_guardrail_name(g) -> str:
@@ -184,7 +179,7 @@ def _get_agent_by_name(name: str):
     try:
         return performance_manager.get_agent_by_name(name)
     except Exception as e:
-        logger.error(f"Error getting agent '{name}': {e}")
+        logger.error(f"Error getting agent '{name}': {type(e).__name__}")
         raise RuntimeError(f"Failed to get agent '{name}': {e}")
 
 # =========================
@@ -231,7 +226,7 @@ async def _process_stream_with_concurrent_handling(
         try:
             result = Runner.run_streamed(agent, input=input_items, context=context)
         except Exception as runner_error:
-            logger.error(f"❌ 用户 {user_id} Runner.run_streamed 失败: {runner_error}")
+            logger.error(f"❌ 用户 {user_id} Runner.run_streamed 失败: {type(runner_error).__name__}")
             chat_response.is_error = True
             chat_response.error_message = _friendly_ai_error(runner_error)
             chat_response.is_finished = True
@@ -254,7 +249,7 @@ async def _process_stream_with_concurrent_handling(
                 await connection_manager.send_to_connection(connection_id, error_message)
                 logger.info(f"✅ 用户 {user_id} Runner错误消息已发送")
             except Exception as send_error:
-                logger.error(f"❌ 用户 {user_id} 发送Runner错误消息失败: {send_error}")
+                logger.error(f"❌ 用户 {user_id} 发送Runner错误消息失败: {type(send_error).__name__}")
             
             return
         
@@ -265,8 +260,8 @@ async def _process_stream_with_concurrent_handling(
         room_id = f"user_{user_id}_room"
         
         # 创建并发处理队列
-        response_queue = asyncio.Queue()
-        db_save_queue = asyncio.Queue()
+        response_queue = asyncio.Queue(maxsize=64)
+        db_save_queue = asyncio.Queue(maxsize=8)
         
         # 启动并发处理任务
         response_sender_task = create_task(
@@ -346,7 +341,7 @@ async def _process_stream_with_concurrent_handling(
             logger.info(f"✅ 用户 {user_id} 流式处理完成")
             
         except Exception as stream_error:
-            logger.error(f"❌ 用户 {user_id} 流式处理错误: {stream_error}")
+            logger.error(f"❌ 用户 {user_id} 流式处理错误: {type(stream_error).__name__}")
             # 停止队列处理
             try:
                 await response_queue.put(None)
@@ -355,7 +350,7 @@ async def _process_stream_with_concurrent_handling(
                 # 等待并发任务完成或取消
                 await asyncio.gather(response_sender_task, db_saver_task, return_exceptions=True)
             except Exception as cleanup_error:
-                logger.error(f"❌ 用户 {user_id} 清理并发任务失败: {cleanup_error}")
+                logger.error(f"❌ 用户 {user_id} 清理并发任务失败: {type(cleanup_error).__name__}")
 
             chat_response.is_error = True
             chat_response.error_message = _friendly_ai_error(stream_error)
@@ -373,7 +368,7 @@ async def _process_stream_with_concurrent_handling(
             try:
                 await connection_manager.send_to_connection(connection_id, error_message)
             except Exception as send_error:
-                logger.error(f"❌ 用户 {user_id} 发送完成消息失败: {send_error}")
+                logger.error(f"❌ 用户 {user_id} 发送完成消息失败: {type(send_error).__name__}")
             
         finally:
             # 确保清理任务（检查任务是否存在）
@@ -395,7 +390,7 @@ async def _process_stream_with_concurrent_handling(
                    
                 
     except Exception as e:
-        logger.error(f"❌ 用户 {user_id} 并发流式处理失败: {e}")
+        logger.error(f"❌ 用户 {user_id} 并发流式处理失败: {type(e).__name__}")
         
         # 创建错误响应
         error_chat_response = ChatResponse(
@@ -408,7 +403,7 @@ async def _process_stream_with_concurrent_handling(
             agents=_build_agents_list(),
             guardrails=[],
             is_error=True,
-            error_message=str(e),
+            error_message=_friendly_ai_error(e),
             is_finished=True
         )
         
@@ -430,7 +425,7 @@ async def _process_stream_with_concurrent_handling(
             await connection_manager.send_to_connection(connection_id, error_message)
             logger.info(f"✅ 用户 {user_id} 外层错误消息已发送")
         except Exception as send_error:
-            logger.error(f"❌ 用户 {user_id} 发送外层错误消息失败: {send_error}")
+            logger.error(f"❌ 用户 {user_id} 发送外层错误消息失败: {type(send_error).__name__}")
         
         # 不要再抛出异常，避免上层再次处理
 
@@ -447,7 +442,7 @@ async def _concurrent_response_sender(response_queue: asyncio.Queue, connection_
             await asyncio.sleep(0)  # 让出控制权
             
     except Exception as e:
-        logger.error(f"响应发送器错误: {e}")
+        logger.error(f"响应发送器错误: {type(e).__name__}")
 
 
 async def _concurrent_db_saver(db_save_queue: asyncio.Queue, agent_session):
@@ -471,7 +466,7 @@ async def _concurrent_db_saver(db_save_queue: asyncio.Queue, agent_session):
             await asyncio.sleep(0)  # 让出控制权
             
     except Exception as e:
-        logger.error(f"数据库保存器错误: {e}")
+        logger.error(f"数据库保存器错误: {type(e).__name__}")
 
 
 async def _handle_stream_event_concurrent(
@@ -664,7 +659,7 @@ async def _handle_stream_event_concurrent(
                 await response_queue.put(response_message)
                 
     except Exception as e:
-        logger.error(f"处理流式事件错误: {e}")
+        logger.error(f"处理流式事件错误: {type(e).__name__}")
 
 
 async def handle_stream_chat(user_id: str, message: str, connection_id: str, authenticated_user: Optional[Dict[str, Any]] = None, conversation_id: Optional[str] = None, mode: Optional[str] = None) -> None:
@@ -678,7 +673,7 @@ async def handle_stream_chat(user_id: str, message: str, connection_id: str, aut
             session_manager = get_session_manager_for_user(int(user_id))
             logger.debug(f"✅ 用户 {user_id} 会话管理器已获取（缓存优化）")
         except Exception as e:
-            logger.error(f"获取会话管理器失败: {e}")
+            logger.error(f"获取会话管理器失败: {type(e).__name__}")
             
             # 创建错误的ChatResponse
             error_chat_response = ChatResponse(
@@ -691,7 +686,7 @@ async def handle_stream_chat(user_id: str, message: str, connection_id: str, aut
                 agents=[],
                 guardrails=[],
                 is_error=True,
-                error_message=str(e),
+                error_message=_friendly_ai_error(e),
                 is_finished=True
             )
             
@@ -718,7 +713,7 @@ async def handle_stream_chat(user_id: str, message: str, connection_id: str, aut
             ctx = initialize_context(int(user_id)).model_copy(deep=True)
             logger.debug(f"✅ 用户 {user_id} 上下文已获取（缓存优化）")
         except Exception as e:
-            logger.error(f"获取用户上下文失败: {e}")
+            logger.error(f"获取用户上下文失败: {type(e).__name__}")
             
             # 创建错误的ChatResponse
             error_chat_response = ChatResponse(
@@ -731,7 +726,7 @@ async def handle_stream_chat(user_id: str, message: str, connection_id: str, aut
                 agents=[],
                 guardrails=[],
                 is_error=True,
-                error_message=str(e),
+                error_message=_friendly_ai_error(e),
                 is_finished=True
             )
             
@@ -753,7 +748,7 @@ async def handle_stream_chat(user_id: str, message: str, connection_id: str, aut
             triage_agent = _get_agent_by_name("Triage Agent")
             logger.debug(f"✅ 用户 {user_id} Triage Agent已获取（单例复用）")
         except Exception as e:
-            logger.error(f"获取Triage Agent失败: {e}")
+            logger.error(f"获取Triage Agent失败: {type(e).__name__}")
             
             # 创建错误的ChatResponse
             error_chat_response = ChatResponse(
@@ -766,7 +761,7 @@ async def handle_stream_chat(user_id: str, message: str, connection_id: str, aut
                 agents=[],
                 guardrails=[],
                 is_error=True,
-                error_message=str(e),
+                error_message=_friendly_ai_error(e),
                 is_finished=True
             )
             
@@ -789,8 +784,6 @@ async def handle_stream_chat(user_id: str, message: str, connection_id: str, aut
             conversation_id = uuid4().hex
             logger.info(f"未提供会话ID，为用户 {user_id} 创建新会话: {conversation_id}")
         
-        # 更新用户会话映射
-        user_conversations[user_id] = conversation_id
         ctx.conversation_id = conversation_id
         try:
             agent_session = await session_manager.get_session(conversation_id)
@@ -826,7 +819,7 @@ async def handle_stream_chat(user_id: str, message: str, connection_id: str, aut
                 await connection_manager.send_to_connection(connection_id, error_message)
                 return
         except Exception as e:
-            logger.error(f"创建或获取会话时发生错误: {e}")
+            logger.error(f"创建或获取会话时发生错误: {type(e).__name__}")
             
             # 创建错误的ChatResponse
             error_chat_response = ChatResponse(
@@ -839,7 +832,7 @@ async def handle_stream_chat(user_id: str, message: str, connection_id: str, aut
                 agents=[],
                 guardrails=[],
                 is_error=True,
-                error_message=str(e),
+                error_message=_friendly_ai_error(e),
                 is_finished=True
             )
             
@@ -873,10 +866,6 @@ async def handle_stream_chat(user_id: str, message: str, connection_id: str, aut
         input_items = session_state.get("input_items", [])
 
         logger.info(f"🔄 用户 {user_id} 会话历史消息数量: {len(input_items)}")
-        if mode != "medical":
-            for i, item in enumerate(input_items):
-                logger.debug(f"  {i+1}. [{item.get('role', 'unknown')}]: {item.get('content', '')[:50]}{'...' if len(item.get('content', '')) > 50 else ''}")
-        
         # 启动非阻塞流式处理
         logger.info(f"🔄 用户 {user_id} 开始非阻塞流式处理")
         try:
@@ -893,7 +882,7 @@ async def handle_stream_chat(user_id: str, message: str, connection_id: str, aut
             await stream_task
             
         except Exception as e:
-            logger.error(f"启动流式处理失败: {e}")
+            logger.error(f"启动流式处理失败: {type(e).__name__}")
             
             # 创建错误的ChatResponse
             error_chat_response = ChatResponse(
@@ -906,7 +895,7 @@ async def handle_stream_chat(user_id: str, message: str, connection_id: str, aut
                 agents=_build_agents_list(),
                 guardrails=[],
                 is_error=True,
-                error_message=str(e),
+                error_message=_friendly_ai_error(e),
                 is_finished=True
             )
             
@@ -928,23 +917,11 @@ async def handle_stream_chat(user_id: str, message: str, connection_id: str, aut
         logger.info(f"✅ 用户 {user_id} 流式处理任务完成")
         
     except Exception as e:
-        logger.error(f"流式聊天处理错误: {e}")
-        
-        # 尝试保存错误信息到会话（如果会话存在）
-        try:
-            error_session_manager = get_session_manager_for_user(int(user_id))
-            conversation_id = user_conversations.get(user_id) or f"user_{user_id}_conversation"
-            agent_session = await error_session_manager.get_session(conversation_id)
-            if agent_session is not None:
-                error_info = f"处理错误: {str(e)}"
-                await agent_session.save_message(error_info, "assistant")
-                logger.info(f"✅ 已保存错误信息到会话: {conversation_id}")
-        except Exception as save_error:
-            logger.error(f"保存错误信息到会话失败: {save_error}")
+        logger.error(f"流式聊天处理错误: {type(e).__name__}")
         
         # 创建错误的ChatResponse
         error_chat_response = ChatResponse(
-            conversation_id=user_conversations.get(user_id) or f"user_{user_id}_conversation",
+            conversation_id=conversation_id or "",
             current_agent="System",
             messages=[],
             raw_response="",
@@ -953,7 +930,7 @@ async def handle_stream_chat(user_id: str, message: str, connection_id: str, aut
             agents=_build_agents_list(),
             guardrails=[],
             is_error=True,
-            error_message=str(e),
+            error_message=_friendly_ai_error(e),
             is_finished=True
         )
         
@@ -979,105 +956,72 @@ from core.web_socket_core import WebSocketMessageHandler
 class CustomMessageHandler(WebSocketMessageHandler):
     """自定义消息处理器，支持流式输出和并行处理"""
     
-    def __init__(self, connection_manager):
+    def __init__(self, connection_manager, capacity=8, timeout=120):
         super().__init__(connection_manager)
-        # 用于异步消息处理的队列和任务池
-        self._message_queue: Queue = Queue()
-        self._processing_tasks: Dict[str, asyncio.Task] = {}
-        self._stats = {
-            "messages_processed": 0,
-            "messages_queued": 0,
-            "active_tasks": 0,
-            "errors": 0
-        }
-    
-    async def handle_chat(self, connection_id: str, message: WebSocketMessage, authenticated_user: Optional[Dict[str, Any]] = None):
-        """处理聊天消息 - 支持流式输出和并行处理"""
-        logger.debug(f"🔄 接收流式聊天消息: {connection_id}")
-        
-        # 获取发送者信息
-        conn_info = await self.connection_manager.get_connection_info(connection_id)
-        if not conn_info or not conn_info.user_info:
-            # 发送错误消息
-            error_message = WebSocketMessage(
-                type=MessageType.ERROR,
-                content={"error": "未认证用户无法发送聊天消息"},
-                sender_id="system",
-                receiver_id=None,
-                room_id=None,
-                timestamp=datetime.utcnow()
-            )
-            await self.connection_manager.send_to_connection(connection_id, error_message)
-            return
+        self.capacity = capacity
+        self.timeout = timeout
+        self._running: dict[str, tuple[str, asyncio.Task]] = {}
+        self._stats = {"admitted": 0, "busy": 0, "timeouts": 0, "cancelled": 0, "errors": 0}
 
-        # 获取用户ID和消息内容
-        user_id = conn_info.user_info.user_id
-        message_content = message.content
-        
-        if isinstance(message_content, dict):
-            message_content = message_content.get("message", "")
-        
-        # 获取会话ID（从消息metadata中获取）
-        conversation_id = message.metadata.get("conversation_id") if message.metadata else None
-        mode = message.metadata.get("mode") if message.metadata else None
-        
-        # 异步处理消息（不阻塞其他用户）
-        task_id = f"{connection_id}_{datetime.utcnow().timestamp()}"
-        task = create_task(self._process_chat_async(
-            user_id, str(message_content), connection_id, authenticated_user, conversation_id, task_id, mode
-        ))
-        
-        # 跟踪任务
-        self._processing_tasks[task_id] = task
-        self._stats["messages_queued"] += 1
-        self._stats["active_tasks"] = len(self._processing_tasks)
-        
-        logger.info(f"🚀 用户 {user_id} 消息已加入异步处理队列 (任务ID: {task_id[:8]}...)")
-        
-        # 清理完成的任务
-        task.add_done_callback(lambda t: self._cleanup_task(task_id))
-    
-    async def _process_chat_async(self, user_id: str, message_content: str, connection_id: str,
-                                  authenticated_user: Optional[Dict[str, Any]], conversation_id: Optional[str], task_id: str,
-                                  mode: Optional[str] = None):
-        """异步处理聊天消息"""
+    async def _error(self, connection_id: str, message: str):
+        await self.connection_manager.send_to_connection(connection_id, WebSocketMessage(
+            type=MessageType.AI_ERROR, content={"error": message}, sender_id="system"))
+
+    async def handle_chat(self, connection_id, message, authenticated_user=None):
+        conn = await self.connection_manager.get_connection_info(connection_id)
+        if not conn or not conn.user_info or not authenticated_user:
+            return await self._error(connection_id, "请先登录")
+        owner = conn.user_info.user_id
+        if owner != authenticated_user.get("user_id"):
+            return await self._error(connection_id, "登录状态已变更")
+        content = message.content.get("message") if isinstance(message.content, dict) else message.content
+        if not isinstance(content, str) or not content.strip() or len(content) > 40000:
+            return await self._error(connection_id, "请发送 1–40000 字的消息")
+        cid = message.metadata.get("conversation_id")
+        if cid is not None and (not isinstance(cid, str) or len(cid) > 64):
+            return await self._error(connection_id, "会话标识无效")
+        # No await between admission and registration. The per-owner slot also
+        # serializes writes to the same session from multiple browser tabs.
+        if owner in self._running or len(self._running) >= self.capacity:
+            self._stats["busy"] += 1
+            return await self._error(connection_id, "已有任务运行中，请稍后重试。")
+        self._stats["admitted"] += 1
+        task = asyncio.create_task(self._run(
+            owner, content, connection_id, authenticated_user, cid, message.metadata.get("mode")))
+        self._running[owner] = (connection_id, task)
+        task.add_done_callback(lambda done: self._release(owner, done))
+
+    def _release(self, owner, task):
+        if owner in self._running and self._running[owner][1] is task:
+            self._running.pop(owner)
+        if not task.cancelled() and task.exception():
+            logger.warning("Chat task failed (%s)", type(task.exception()).__name__)
+
+    async def _run(self, owner, text, connection_id, user, conversation_id, mode):
         try:
-            start_time = asyncio.get_event_loop().time()
-            logger.info(f"⚡ 开始处理用户 {user_id} 的消息 (任务ID: {task_id[:8]}...)")
-            
-            # 使用优化后的handle_stream_chat
-            await handle_stream_chat(user_id, message_content, connection_id, authenticated_user, conversation_id, mode)
-            
-            processing_time = asyncio.get_event_loop().time() - start_time
-            self._stats["messages_processed"] += 1
-            logger.info(f"✅ 用户 {user_id} 消息处理完成，耗时 {processing_time:.2f}s (任务ID: {task_id[:8]}...)")
-            
-        except Exception as e:
+            async with asyncio.timeout(self.timeout):
+                await handle_stream_chat(owner, text, connection_id, user, conversation_id, mode)
+        except TimeoutError:
+            self._stats["timeouts"] += 1
+            await self._error(connection_id, "处理超时，本轮已停止。")
+        except asyncio.CancelledError:
+            self._stats["cancelled"] += 1
+            raise
+        except Exception as exc:
             self._stats["errors"] += 1
-            logger.error(f"❌ 用户 {user_id} 消息处理失败: {e} (任务ID: {task_id[:8]}...)")
-            
-            # 发送错误消息
-            error_message = WebSocketMessage(
-                type=MessageType.AI_ERROR,
-                content={"error": "消息处理失败", "details": str(e)},
-                sender_id="system",
-                receiver_id=None,
-                room_id=f"user_{user_id}_room",
-                timestamp=datetime.utcnow()
-            )
-            await self.connection_manager.send_to_connection(connection_id, error_message)
-    
-    def _cleanup_task(self, task_id: str):
-        """清理完成的任务"""
-        if task_id in self._processing_tasks:
-            del self._processing_tasks[task_id]
-            self._stats["active_tasks"] = len(self._processing_tasks)
-            logger.debug(f"🧹 清理任务: {task_id[:8]}..., 剩余活跃任务: {self._stats['active_tasks']}")
-    
-    def get_stats(self) -> Dict[str, Any]:
-        """获取消息处理统计"""
-        return self._stats.copy()
-    
+            logger.warning("Chat failed (%s)", type(exc).__name__)
+            await self._error(connection_id, "消息处理失败，请稍后重试。")
+
+    async def cancel_tasks(self, connection_id=None):
+        tasks = [task for cid, task in list(self._running.values())
+                 if connection_id is None or connection_id == cid]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    def get_stats(self):
+        return {**self._stats, "active_tasks": len(self._running), "capacity": self.capacity}
+
     async def handle_switch_conversation(self, connection_id: str, message: WebSocketMessage, authenticated_user: Optional[Dict[str, Any]] = None):
         """处理会话切换消息"""
         logger.info(f"处理会话切换消息: {connection_id}")
@@ -1106,10 +1050,14 @@ class CustomMessageHandler(WebSocketMessageHandler):
         elif isinstance(message.content, str):
             conversation_id = message.content
         
-        if not conversation_id:
+        from service.services.conversation_service import ConversationService
+        service = service_manager.get_service("conversation_service", ConversationService)
+        conversation = (await asyncio.to_thread(service.get_conversation_by_id_str, conversation_id)
+                        if isinstance(conversation_id, str) and 0 < len(conversation_id) <= 64 else None)
+        if not conversation or str(conversation.user_id) != user_id:
             error_message = WebSocketMessage(
                 type=MessageType.ERROR,
-                content={"error": "缺少会话ID"},
+                content={"error": "会话不可用"},
                 sender_id="system",
                 receiver_id=None,
                 room_id=None,
@@ -1118,8 +1066,6 @@ class CustomMessageHandler(WebSocketMessageHandler):
             await self.connection_manager.send_to_connection(connection_id, error_message)
             return
         
-        # 更新用户会话映射
-        user_conversations[user_id] = conversation_id
         logger.info(f"用户 {user_id} 切换到会话 {conversation_id}")
         
         # 发送切换成功消息
@@ -1145,99 +1091,28 @@ custom_message_handler = CustomMessageHandler(connection_manager)
 # =========================
 
 @websocket_router.websocket("/ws")
-async def websocket_endpoint(
-    websocket: WebSocket,
-    user_id: Optional[str] = Query(None, description="用户ID - 必需"),
-    username: Optional[str] = Query(None, description="用户名"),
-    room_id: Optional[str] = Query(None, description="房间ID"),
-    conversation_id: Optional[str] = Query(None, description="会话ID"),
-    token: Optional[str] = Query(None, description="JWT令牌")
-):
-    """
-    WebSocket 主端点
-    处理 WebSocket 连接和消息
-    需要有效的JWT令牌才能建立连接
-    """
-    # 严格的JWT认证验证 - 强制要求有效令牌
-    if not token:
-        logger.warning("WebSocket连接被拒绝：缺少JWT令牌")
-        await websocket.close(code=4001, reason="连接需要有效的JWT令牌")
+async def websocket_endpoint(websocket: WebSocket):
+    if not trusted_origin(websocket) or "token" in websocket.query_params:
+        await websocket.close(code=4003, reason="连接来源或认证方式无效")
         return
-    
-    # 验证JWT令牌（使用缓存版本）
-    authenticated_user = service_manager.verify_token_cached(token)
+    token = get_token_from_request(websocket)
+    authenticated_user = await asyncio.to_thread(auth_service.verify_token, token)
     if not authenticated_user:
-        logger.warning(f"WebSocket连接被拒绝：无效的JWT令牌")
-        await websocket.close(code=4001, reason="JWT令牌无效或已过期")
+        await websocket.close(code=4001, reason="请重新登录")
         return
-    
-    # 额外的令牌有效性检查
-    try:
-        # 检查令牌是否包含必要的用户信息
-        if not authenticated_user.get("user_id"):
-            logger.warning("WebSocket连接被拒绝：令牌缺少用户ID")
-            await websocket.close(code=4001, reason="令牌缺少必要的用户信息")
-            return
-        
-        # 检查令牌是否过期（额外验证）
-        import time
-        exp = authenticated_user.get("exp")
-        if exp and exp < time.time():
-            logger.warning("WebSocket连接被拒绝：令牌已过期")
-            await websocket.close(code=4001, reason="JWT令牌已过期")
-            return
-            
-    except Exception as e:
-        logger.error(f"WebSocket令牌验证异常: {e}")
-        await websocket.close(code=4001, reason="令牌验证失败")
+    user_id = authenticated_user["user_id"]
+    if websocket.query_params.get("user_id", user_id) != user_id:
+        await websocket.close(code=4003, reason="身份不一致")
         return
-    
-    # 确定用户ID
-    if not user_id:
-        # 如果没有提供用户ID，使用认证用户的ID
-        user_id = authenticated_user["user_id"]
-    else:
-        # 如果提供了用户ID，验证是否与令牌匹配
-        if str(user_id) != authenticated_user["user_id"]:
-            logger.warning(f"WebSocket连接被拒绝：用户ID不匹配 - 参数:{user_id}, 令牌:{authenticated_user['user_id']}")
-            await websocket.close(code=4003, reason="用户ID与令牌不匹配")
-            return
-    
-    # 确保user_id不为None（类型检查）
-    if user_id is None:
-        logger.error("WebSocket连接被拒绝：无法确定用户ID")
-        await websocket.close(code=4001, reason="无法确定用户ID")
-        return
-    
-    # 统一转换为字符串类型，确保类型一致性
-    user_id = str(user_id)
-    logger.info(f"WebSocket连接用户ID: {user_id} (类型: {type(user_id)})")
-    
     connection_id = generate_connection_id()
-    
-    # 创建用户信息（现在总是有已认证的用户）
-    user_info = UserInfo(
-        user_id=user_id,
-        username=authenticated_user.get("username") or username or f"用户_{user_id}",
-        email=authenticated_user.get("email"),
-        avatar=None,
-        roles=["user"]
-    )
-    
-    # 存储会话ID到全局映射
-    if conversation_id:
-        user_conversations[user_id] = conversation_id
-    
-    # 为用户创建单独的房间
+    user_info = UserInfo(user_id=user_id, username=authenticated_user["username"], roles=["user"])
     user_room_id = f"user_{user_id}_room"
-    
-    logger.info(f"新的 WebSocket 连接请求: {connection_id}, 用户: {user_info}, 房间: {user_room_id}")
-    
+
     # 确保性能管理器已初始化
     try:
         await ensure_services_initialized()
     except Exception as e:
-        logger.error(f"性能管理器初始化失败: {e}")
+        logger.error(f"性能管理器初始化失败: {type(e).__name__}")
         await websocket.close(code=4000, reason="服务初始化失败")
         return
     
@@ -1294,12 +1169,26 @@ async def websocket_endpoint(
         while True:
             try:
                 # 接收消息
-                data = await websocket.receive_text()
-                logger.debug(f"收到消息 from {connection_id}: {data}")
+                try:
+                    data = await asyncio.wait_for(websocket.receive_text(), timeout=30)
+                except TimeoutError:
+                    data = None
+                if not await asyncio.to_thread(auth_service.verify_token, token):
+                    await websocket.close(code=4001, reason="会话已结束")
+                    break
+                if data is None:
+                    continue
+                if len(data) > 131072:
+                    await websocket.close(code=1009)
+                    break
                 
                 # 解析消息
                 try:
                     message_data = json.loads(data)
+                    if isinstance(message_data, dict) and message_data.get("type") == "cancel_chat":
+                        await custom_message_handler.cancel_tasks(connection_id)
+                        await custom_message_handler._error(connection_id, "本轮已停止。")
+                        continue
                     
                     # 验证消息格式
                     is_valid, error_msg = validate_message(message_data)
@@ -1338,12 +1227,13 @@ async def websocket_endpoint(
                         await custom_message_handler.handle_chat(connection_id, message, authenticated_user)
                     elif message.type == MessageType.SWITCH_CONVERSATION:
                         await custom_message_handler.handle_switch_conversation(connection_id, message, authenticated_user)
-                    else:
-                        # 其他消息类型使用默认处理器
+                    elif message.type in {MessageType.PING, MessageType.PONG}:
                         await connection_manager.handle_message(connection_id, message)
+                    else:
+                        await custom_message_handler._error(connection_id, "不支持此消息类型")
                     
                 except json.JSONDecodeError:
-                    logger.error(f"无效的 JSON 消息: {data}")
+                    logger.warning("无效的 JSON 消息")
                     error_response = create_error_message(
                         "INVALID_JSON",
                         "无效的 JSON 格式",
@@ -1354,10 +1244,10 @@ async def websocket_endpoint(
                         error_response
                     )
                 except Exception as e:
-                    logger.error(f"处理消息时发生错误: {str(e)}")
+                    logger.error(f"处理消息时发生错误: {type(e).__name__}")
                     error_response = create_error_message(
                         "MESSAGE_PROCESSING_ERROR",
-                        f"消息处理错误: {str(e)}",
+                        "消息处理错误",
                         connection_id
                     )
                     await connection_manager.send_to_connection(
@@ -1369,14 +1259,15 @@ async def websocket_endpoint(
                 logger.info(f"WebSocket 连接断开: {connection_id}")
                 break
             except Exception as e:
-                logger.error(f"WebSocket 错误: {str(e)}")
+                logger.error(f"WebSocket 错误: {type(e).__name__}")
                 break
                 
     except Exception as e:
-        logger.error(f"WebSocket 连接错误: {str(e)}")
+        logger.error(f"WebSocket 连接错误: {type(e).__name__}")
         
     finally:
         # 断开连接
+        await custom_message_handler.cancel_tasks(connection_id)
         await connection_manager.disconnect(connection_id)
         logger.info(f"WebSocket 连接已清理: {connection_id}")
 
@@ -1389,7 +1280,7 @@ async def broadcast_message(
     content: str,
     room_id: Optional[str] = None,
     user_id: Optional[str] = None,
-    current_user: Dict[str, Any] = CurrentUser
+    current_user: Dict[str, Any] = AdminUser
 ):
     """
     广播消息 API
@@ -1430,12 +1321,12 @@ async def broadcast_message(
         }
         
     except Exception as e:
-        logger.error(f"广播消息错误: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"发送消息失败: {str(e)}")
+        logger.error(f"广播消息错误: {type(e).__name__}")
+        raise HTTPException(status_code=500, detail="发送消息失败")
 
 
 @websocket_http_router.get("/connections")
-async def get_connections(current_user: Dict[str, Any] = CurrentUser):
+async def get_connections(current_user: Dict[str, Any] = AdminUser):
     """获取所有活跃连接信息"""
     connections = []
     for conn_id in connection_manager.active_connections.keys():
@@ -1450,7 +1341,7 @@ async def get_connections(current_user: Dict[str, Any] = CurrentUser):
 
 
 @websocket_http_router.get("/rooms")
-async def get_rooms(current_user: Dict[str, Any] = CurrentUser):
+async def get_rooms(current_user: Dict[str, Any] = AdminUser):
     """获取所有房间信息"""
     rooms = []
     for room_id, room_info in connection_manager.rooms.items():
@@ -1471,7 +1362,7 @@ async def get_rooms(current_user: Dict[str, Any] = CurrentUser):
 
 
 @websocket_http_router.get("/performance/stats")
-async def get_performance_stats(current_user: Dict[str, Any] = CurrentUser):
+async def get_performance_stats(current_user: Dict[str, Any] = AdminUser):
     """获取性能统计信息"""
     try:
         # 获取性能管理器统计
@@ -1507,12 +1398,12 @@ async def get_performance_stats(current_user: Dict[str, Any] = CurrentUser):
         }
         
     except Exception as e:
-        logger.error(f"获取性能统计失败: {e}")
-        raise HTTPException(status_code=500, detail=f"获取性能统计失败: {str(e)}")
+        logger.error(f"获取性能统计失败: {type(e).__name__}")
+        raise HTTPException(status_code=500, detail="获取性能统计失败")
 
 
 @websocket_http_router.post("/performance/cleanup")
-async def cleanup_expired_caches(current_user: Dict[str, Any] = CurrentUser):
+async def cleanup_expired_caches(current_user: Dict[str, Any] = AdminUser):
     """清理过期缓存"""
     try:
         # 清理性能管理器的过期缓存
@@ -1527,12 +1418,12 @@ async def cleanup_expired_caches(current_user: Dict[str, Any] = CurrentUser):
         }
         
     except Exception as e:
-        logger.error(f"清理过期缓存失败: {e}")
-        raise HTTPException(status_code=500, detail=f"清理过期缓存失败: {str(e)}")
+        logger.error(f"清理过期缓存失败: {type(e).__name__}")
+        raise HTTPException(status_code=500, detail="清理过期缓存失败")
 
 
 @websocket_http_router.post("/performance/refresh_user_context/{user_id}")
-async def refresh_user_context(user_id: int, current_user: Dict[str, Any] = CurrentUser):
+async def refresh_user_context(user_id: int, current_user: Dict[str, Any] = AdminUser):
     """刷新指定用户的上下文缓存"""
     try:
         # 使指定用户的上下文缓存失效
@@ -1553,8 +1444,8 @@ async def refresh_user_context(user_id: int, current_user: Dict[str, Any] = Curr
         }
         
     except Exception as e:
-        logger.error(f"刷新用户 {user_id} 上下文失败: {e}")
-        raise HTTPException(status_code=500, detail=f"刷新用户上下文失败: {str(e)}")
+        logger.error(f"刷新用户 {user_id} 上下文失败: {type(e).__name__}")
+        raise HTTPException(status_code=500, detail="刷新用户上下文失败")
 
 # 导出路由器
 websocket_router.include_router(websocket_http_router)

@@ -1,0 +1,9 @@
+# Default installation. No hosted model, GPU, MCP or vector database required.
+argon2-cffi==25.1.0
+fastapi==0.168.5
+pydantic==2.14.4
+pypdf==6.1.1
+python-dotenv>=1.1,<2
+SQLAlchemy==2.1.10
+tzdata>=2025.2
+uvicorn==0.58.0

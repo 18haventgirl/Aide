@@ -36,9 +36,8 @@ opentelemetry-exporter-otlp-proto-http
 opentelemetry-sdk
 posthog
 
-# JWT Authentication Dependencies
-python-jose[cryptography]
-passlib[bcrypt]
+# Local account password hashing
+argon2-cffi==25.1.0
 
 # Testing Dependencies
 requests>=2.31.0

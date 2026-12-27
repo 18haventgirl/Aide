@@ -1,152 +1,62 @@
-/**
- * 认证相关的工具函数
- * 统一管理token的存储、获取和验证
- */
-
 import type { AuthToken, User } from './types';
 
-// 存储keys
-const AUTH_KEYS = {
-  TOKEN: 'auth_token',
-  USER: 'auth_user',
-  EXPIRES_AT: 'auth_expires_at',
-} as const;
+// Browser credentials live exclusively in the same-origin HttpOnly cookie.
+// A bearer is supported for non-browser API clients and stays in memory only.
+const USER = 'auth_user';
+const EXPIRES = 'auth_expires_at';
+const COOKIE = 'aide_cookie_session';
+let bearer: string | null = null;
 
-/**
- * Token管理类
- */
-export class AuthManager {
-  /**
-   * 保存认证信息
-   */
-  static saveAuth(tokenData: AuthToken): void {
-    try {
-      localStorage.setItem(AUTH_KEYS.TOKEN, tokenData.access_token);
-      
-      if (tokenData.user_info) {
-        localStorage.setItem(AUTH_KEYS.USER, JSON.stringify(tokenData.user_info));
-      }
-      
-      // 计算过期时间
-      if (tokenData.expires_in) {
-        const expiresAt = Date.now() + (tokenData.expires_in * 1000);
-        localStorage.setItem(AUTH_KEYS.EXPIRES_AT, expiresAt.toString());
-      }
-      
-      console.log('✅ 认证信息已保存到localStorage');
-    } catch (error) {
-      console.error('❌ 保存认证信息失败:', error);
-    }
-  }
-
-  /**
-   * 获取token
-   */
-  static getToken(): string | null {
-    try {
-      return localStorage.getItem(AUTH_KEYS.TOKEN);
-    } catch (error) {
-      console.error('❌ 获取token失败:', error);
-      return null;
-    }
-  }
-
-  /**
-   * 获取用户信息
-   */
-  static getUser(): User | null {
-    try {
-      const userStr = localStorage.getItem(AUTH_KEYS.USER);
-      return userStr ? JSON.parse(userStr) : null;
-    } catch (error) {
-      console.error('❌ 获取用户信息失败:', error);
-      return null;
-    }
-  }
-
-  /**
-   * 获取token过期时间
-   */
-  static getExpiresAt(): number | null {
-    try {
-      const expiresAtStr = localStorage.getItem(AUTH_KEYS.EXPIRES_AT);
-      return expiresAtStr ? parseInt(expiresAtStr, 10) : null;
-    } catch (error) {
-      console.error('❌ 获取过期时间失败:', error);
-      return null;
-    }
-  }
-
-  /**
-   * 检查token是否过期
-   */
-  static isTokenExpired(): boolean {
-    const expiresAt = this.getExpiresAt();
-    if (!expiresAt) return true;
-    
-    return !Number.isFinite(expiresAt) || Date.now() >= expiresAt;
-  }
-
-  /**
-   * 检查是否有有效的认证状态
-   */
-  static hasValidAuth(): boolean {
-    const token = this.getToken();
-    const user = this.getUser();
-    
-    if (!token || !user) return false;
-    if (this.isTokenExpired()) return false;
-    
-    return true;
-  }
-
-  /**
-   * 获取完整的认证状态
-   */
-  static getAuthState(): { token: string | null; user: User | null; isAuthenticated: boolean } {
-    const token = this.getToken();
-    const user = this.getUser();
-    const isAuthenticated = this.hasValidAuth();
-    
-    return { token, user, isAuthenticated };
-  }
-
-  /**
-   * 清除认证信息
-   */
-  static clearAuth(): void {
-    try {
-      localStorage.removeItem(AUTH_KEYS.TOKEN);
-      localStorage.removeItem(AUTH_KEYS.USER);
-      localStorage.removeItem(AUTH_KEYS.EXPIRES_AT);
-      console.log('✅ 认证信息已清除');
-    } catch (error) {
-      console.error('❌ 清除认证信息失败:', error);
-    }
-  }
-
-  /**
-   * 检查token是否即将过期（用于自动刷新）
-   */
-  static isTokenExpiringSoon(): boolean {
-    const expiresAt = this.getExpiresAt();
-    if (!expiresAt) return true;
-    
-    // 30分钟内过期就认为即将过期
-    const now = Date.now();
-    const thirtyMinutes = 30 * 60 * 1000;
-    return now >= (expiresAt - thirtyMinutes);
-  }
+export function sessionKey(session: AuthToken): string | null {
+  return session.token_type === 'cookie' ? 'cookie' : session.access_token || null;
 }
 
-// 便捷的导出函数
-export const {
-  saveAuth,
-  getToken,
-  getUser,
-  hasValidAuth,
-  getAuthState,
-  clearAuth,
-  isTokenExpired,
-  isTokenExpiringSoon,
-} = AuthManager;
+export class AuthManager {
+  static saveAuth(session: AuthToken): void {
+    bearer = session.token_type === 'cookie' ? null : session.access_token ?? null;
+    localStorage.removeItem('auth_token');
+    if (session.token_type === 'cookie') localStorage.setItem(COOKIE, '1');
+    else localStorage.removeItem(COOKIE);
+    localStorage.setItem(USER, JSON.stringify(session.user_info));
+    localStorage.setItem(EXPIRES, String(Date.now() + session.expires_in * 1000));
+  }
+
+  static getToken(): string | null { return bearer; }
+
+  static getUser(): User | null {
+    try { return JSON.parse(localStorage.getItem(USER) ?? 'null') as User | null; }
+    catch { return null; }
+  }
+
+  static getExpiresAt(): number | null {
+    try { return Number(localStorage.getItem(EXPIRES)) || null; }
+    catch { return null; }
+  }
+
+  static isTokenExpired(): boolean {
+    const expires = this.getExpiresAt();
+    return !expires || !Number.isFinite(expires) || Date.now() >= expires;
+  }
+
+  static getAuthState() {
+    try {
+      // Discard pre-upgrade tokens even if their old expiry is in the future.
+      localStorage.removeItem('auth_token');
+      const token = localStorage.getItem(COOKIE) === '1' ? 'cookie' : bearer;
+      const user = this.getUser();
+      if (token && user && !this.isTokenExpired()) return { token, user, isAuthenticated: true };
+    } catch { /* Storage can be restricted by browser settings. */ }
+    return { token: null, user: null, isAuthenticated: false };
+  }
+
+  static hasValidAuth(): boolean { return this.getAuthState().isAuthenticated; }
+
+  static clearAuth(): void {
+    bearer = null;
+    for (const key of ['auth_token', USER, EXPIRES, COOKIE]) localStorage.removeItem(key);
+  }
+
+  static isTokenExpiringSoon(): boolean {
+    return Date.now() + 30 * 60_000 >= (this.getExpiresAt() ?? 0);
+  }
+}

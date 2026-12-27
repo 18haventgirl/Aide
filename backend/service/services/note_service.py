@@ -13,7 +13,10 @@ import os
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, and_, func
 from core.database_core import DatabaseClient
-from core.vector_core import ChromaVectorClient, VectorConfig, VectorDocument, VectorDeleteFilter
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from core.vector_core import ChromaVectorClient
+from core.vector_core.models import VectorDocument, VectorDeleteFilter
 from ..models.note import Note, InvalidTagError
 from .user_service import UserService
 
@@ -25,7 +28,7 @@ class NoteService:
     管理用户的笔记数据，并同步到向量数据库
     """
     
-    def __init__(self, db_client: Optional[DatabaseClient] = None, vector_client: Optional[ChromaVectorClient] = None):
+    def __init__(self, db_client: Optional[DatabaseClient] = None, vector_client: Optional["ChromaVectorClient"] = None):
         """
         初始化笔记服务
         
@@ -34,7 +37,7 @@ class NoteService:
             vector_client: 向量数据库客户端，如果未提供则创建新实例
         """
         self.db_client = db_client or DatabaseClient()
-        self.user_service = UserService()
+        self.user_service = UserService(self.db_client)
         self.local_search_enabled = os.getenv("NOTES_LOCAL_SEARCH", "false").lower() == "true"
         self.local_index = None
         
@@ -44,9 +47,11 @@ class NoteService:
                 self.vector_client = None
             elif vector_client:
                 self.vector_client = vector_client
+            elif os.getenv("AIDE_ENABLE_NOTE_EMBEDDINGS", "false").lower() == "true":
+                from core.vector_core import ChromaVectorClient, VectorConfig
+                self.vector_client = ChromaVectorClient(VectorConfig.from_env())
             else:
-                config = VectorConfig.from_env()
-                self.vector_client = ChromaVectorClient(config)
+                self.vector_client = None
         except Exception as e:
             print(f"警告：向量数据库初始化失败: {e}")
             self.vector_client = None
@@ -259,7 +264,7 @@ class NoteService:
             return []
     
     def update_note(self, note_id: int, title: Optional[str] = None, content: Optional[str] = None,
-                   tag: Optional[str] = None, status: Optional[str] = None) -> Optional[Note]:
+                   tag: Optional[str] = None, status: Optional[str] = None, *, owner_id: Optional[int] = None) -> Optional[Note]:
         """
         更新笔记
         
@@ -275,7 +280,10 @@ class NoteService:
         """
         try:
             with self.db_client.get_session() as session:
-                note = session.query(Note).filter(Note.id == note_id).first()
+                query = session.query(Note).filter(Note.id == note_id)
+                if owner_id is not None:
+                    query = query.filter(Note.user_id == owner_id)
+                note = query.first()
                 
                 if not note:
                     return None
@@ -310,7 +318,7 @@ class NoteService:
             print(f"更新笔记失败: {e}")
             return None
     
-    def delete_note(self, note_id: int) -> bool:
+    def delete_note(self, note_id: int, *, owner_id: Optional[int] = None) -> bool:
         """
         删除笔记
         
@@ -322,7 +330,10 @@ class NoteService:
         """
         try:
             with self.db_client.get_session() as session:
-                note = session.query(Note).filter(Note.id == note_id).first()
+                query = session.query(Note).filter(Note.id == note_id)
+                if owner_id is not None:
+                    query = query.filter(Note.user_id == owner_id)
+                note = query.first()
                 
                 if note:
                     # 先从向量数据库中删除

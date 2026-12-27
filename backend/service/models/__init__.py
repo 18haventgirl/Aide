@@ -5,6 +5,7 @@
 """
 
 from .user_preference import UserPreference
+from .account import Account, LoginSession
 from .note import Note
 from .todo import Todo
 from .conversation import Conversation
@@ -16,6 +17,8 @@ from .health_record_revision import HealthRecordVersion, HealthRecordRevision
 
 __all__ = [
     'UserPreference',
+    'Account',
+    'LoginSession',
     'Note',
     'Todo',
     'Conversation',

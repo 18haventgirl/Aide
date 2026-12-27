@@ -3,7 +3,7 @@ import type { PayloadAction } from '@reduxjs/toolkit';
 import type { AuthState, User, LoginCredentials, AuthToken } from '../../lib/types';
 import { authAPI } from '../../services/apiService';
 import { ApiError, isAuthenticationError, toApiError } from '../../lib/api-errors';
-import { AuthManager } from '../../lib/auth';
+import { AuthManager, sessionKey } from '../../lib/auth';
 
 // 从localStorage恢复初始状态
 const initialAuthState = AuthManager.getAuthState();
@@ -59,7 +59,7 @@ export const refreshToken = createAsyncThunk<AuthToken, void, {
   async (_, { getState, requestId, rejectWithValue }) => {
     try {
       const response = await authAPI.refreshToken();
-      if (!response.success || !response.data?.access_token || !response.data.user_info) {
+      if (!response.success || !response.data || !sessionKey(response.data) || !response.data.user_info) {
         throw new ApiError(response.message || '刷新令牌失败', undefined, response.code);
       }
       if (getState().auth.refreshRequestId === requestId) AuthManager.saveAuth(response.data);
@@ -220,8 +220,8 @@ const authSlice = createSlice({
       .addCase(login.fulfilled, (state, action) => {
         state.isLoading = false;
         state.error = null;
-        if (action.payload.access_token && action.payload.user_info) {
-          state.token = action.payload.access_token;
+        if (sessionKey(action.payload) && action.payload.user_info) {
+          state.token = sessionKey(action.payload);
           state.user = action.payload.user_info;
           state.isAuthenticated = true;
         }
@@ -259,8 +259,8 @@ const authSlice = createSlice({
         if (state.refreshRequestId !== action.meta.requestId) return;
         state.refreshRequestId = null;
         state.error = null;
-        if (action.payload.access_token && action.payload.user_info) {
-          state.token = action.payload.access_token;
+        if (sessionKey(action.payload) && action.payload.user_info) {
+          state.token = sessionKey(action.payload);
           state.user = action.payload.user_info;
           state.isAuthenticated = true;
         }

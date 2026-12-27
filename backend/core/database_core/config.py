@@ -62,6 +62,7 @@ class DatabaseConfig:
         if self.db_type == 'sqlite':
             return {
                 'echo': self.echo,
+                'hide_parameters': True,
                 'connect_args': {'check_same_thread': False},
             }
         else:
@@ -72,6 +73,7 @@ class DatabaseConfig:
                 'pool_timeout': self.pool_timeout,
                 'pool_recycle': self.pool_recycle,
                 'echo': self.echo,
+                'hide_parameters': True,
                 'pool_pre_ping': True,  # 连接前检查可用性
                 'connect_args': {
                     'charset': self.charset,

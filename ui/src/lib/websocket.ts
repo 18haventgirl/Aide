@@ -69,10 +69,7 @@ export class WebSocketService {
     this.reconnectTimer = null;
     const url = new URL('/ws', window.location.origin);
     url.protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    url.searchParams.set('user_id', this._userId);
-    if (this.username) url.searchParams.set('username', this.username);
-    if (this.token) url.searchParams.set('token', this.token);
-    if (this._conversationId) url.searchParams.set('conversation_id', this._conversationId);
+    // The browser supplies an HttpOnly cookie. Identity and credentials never enter URLs.
     // Use the same-origin Vite /ws proxy in development as well as production.
     const socket = new WebSocket(url.toString());
     this.ws = socket;

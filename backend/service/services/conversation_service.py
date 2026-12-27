@@ -28,7 +28,7 @@ class ConversationService:
             db_client: 数据库客户端，如果未提供则创建新实例
         """
         self.db_client = db_client or DatabaseClient()
-        self.user_service = UserService()
+        self.user_service = UserService(self.db_client)
         
         # 确保数据库初始化
         if not self.db_client._initialized:

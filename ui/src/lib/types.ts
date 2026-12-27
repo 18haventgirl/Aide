@@ -249,7 +249,7 @@ export interface User {
 }
 
 export interface AuthToken {
-  access_token: string
+  access_token?: string
   token_type: string
   expires_in: number
   user_info: User

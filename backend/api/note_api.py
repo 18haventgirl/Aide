@@ -460,6 +460,7 @@ async def update_note(
         
         # 更新笔记
         updated_note = note_service.update_note(
+            owner_id=user_id,
             note_id=note_id,
             title=request.title,
             content=request.content,
@@ -532,7 +533,7 @@ async def delete_note(
             return internal_error_response("无权删除此笔记")
         
         # 删除笔记
-        success = note_service.delete_note(note_id)
+        success = note_service.delete_note(note_id, owner_id=user_id)
         
         if not success:
             return internal_error_response("删除笔记失败")

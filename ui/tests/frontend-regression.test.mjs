@@ -25,6 +25,7 @@ const built = buildSync({
       export * from './src/lib/api-errors';
       export * from './src/lib/chat-payload';
       export * from './src/lib/websocket';
+      export { AuthManager } from './src/lib/auth';
       export * from './src/store/slices/authSlice';
       export { default as authReducer } from './src/store/slices/authSlice';
       export { Chat } from './src/components/Chat';
@@ -82,7 +83,8 @@ test('token refresh accepts the backend token envelope and updates stored creden
   const result = await state.dispatch(app.refreshToken());
   assert.equal(result.meta.requestStatus, 'fulfilled');
   assert.equal(state.getState().auth.token, refreshed.access_token);
-  assert.equal(storage.get('auth_token'), refreshed.access_token);
+  assert.equal(app.AuthManager.getToken(), refreshed.access_token);
+  assert.equal(storage.get('auth_token'), undefined);
 });
 
 test('temporary refresh failure preserves a session in its last five minutes', async () => {
@@ -93,7 +95,8 @@ test('temporary refresh failure preserves a session in its last five minutes', a
   assert.equal(state.getState().auth.isLoading, false);
   await refresh;
   assert.equal(state.getState().auth.isAuthenticated, true);
-  assert.equal(storage.get('auth_token'), token.access_token);
+  assert.equal(app.AuthManager.getToken(), token.access_token);
+  assert.equal(storage.get('auth_token'), undefined);
 });
 
 test('refresh rejection clears an invalid session from both Redux and storage', async () => {
@@ -133,7 +136,8 @@ test('temporary validation network failure preserves the signed-in state', async
   fail(503, { message: 'synthetic temporary outage' });
   await state.dispatch(app.validateToken());
   assert.equal(state.getState().auth.isAuthenticated, true);
-  assert.equal(storage.get('auth_token'), token.access_token);
+  assert.equal(app.AuthManager.getToken(), token.access_token);
+  assert.equal(storage.get('auth_token'), undefined);
 });
 
 test('invalid-token validation clears the signed-in state', async () => {
@@ -212,6 +216,7 @@ test('concurrent connect calls share one connection and retain same-origin proxy
   assert.equal(first, second);
   assert.equal(FakeSocket.instances.length, before + 1);
   assert.equal(new URL(latestSocket().url).host, 'localhost:3010');
+  assert.equal(new URL(latestSocket().url).search, '');
   latestSocket().open(); await first;
   service.disconnect();
 });
@@ -293,4 +298,15 @@ test('repeated backend initialization failures stop after five reconnect attempt
   t.mock.timers.tick(60000);
   assert.equal(FakeSocket.instances.length, before + 5);
   service.disconnect();
+});
+
+test('cookie sessions restore a hint without persisting a bearer', async () => {
+  const state = store();
+  reply({ success: true, data: { token_type: 'cookie', expires_in: 7200, user_info: user } });
+  await state.dispatch(app.login({ username: user.username, password: 'synthetic' }));
+  assert.equal(state.getState().auth.isAuthenticated, true);
+  assert.equal(app.AuthManager.getToken(), null);
+  assert.equal(storage.get('auth_token'), undefined);
+  assert.equal(app.AuthManager.getAuthState().isAuthenticated, true);
+  app.AuthManager.clearAuth();
 });

@@ -55,118 +55,33 @@ const apiClient: AxiosInstance = axios.create({
   },
 });
 
-// 请求拦截器
-apiClient.interceptors.request.use(
-  (config) => {
-    // 使用认证管理器获取token
-    const token = AuthManager.getToken();
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
-    
-    // 添加请求日志
-    console.log(`🚀 API Request: ${config.method?.toUpperCase()} ${config.url}`, {
-      hasToken: !!token,
-      tokenExpired: AuthManager.isTokenExpired(),
-    });
-    
-    return config;
-  },
-  (error) => {
-    console.error('❌ Request Error:', error);
-    return Promise.reject(error);
-  }
-);
+apiClient.interceptors.request.use(config => {
+  const token = AuthManager.getToken();
+  if (token) config.headers.Authorization = 'Bearer ' + token;
+  if (typeof document !== 'undefined') config.headers.set('X-Aide-Session', 'cookie');
+  return config;
+});
 
-// 响应拦截器
 apiClient.interceptors.response.use(
   (response: AxiosResponse<unknown>) => {
-    console.log(`✅ API Response: ${response.status} ${response.config.url}`);
-    
-    // 检查统一API响应格式中的success字段
-    if (isRecord(response.data) && 'success' in response.data) {
-      if (!response.data.success) {
-        // API业务层面的错误，但HTTP状态码可能是200
-        console.warn('API业务错误:', response.data);
-        
-        // 检查业务错误码
-        const errorCode = response.data.code;
-        
-        // 对于登录失败(1002)，不触发路由守卫，只显示错误信息
-        if (errorCode === 1002) { // INVALID_CREDENTIALS
-          if (globalErrorHandler) {
-            const errorMessage = responseErrorMessage(response.data) || '用户名或密码错误';
-            globalErrorHandler(errorMessage, response.data);
-          }
-        }
-        // 对于其他认证相关错误，静默处理
-        else if (typeof errorCode === 'number' && errorCode >= 1001 && errorCode <= 1004) {
-          console.log('🔇 认证相关错误，静默处理:', response.data.message);
-          
-          // 对于令牌过期等情况，调用认证失败处理器
-          if (response.config.url !== API_ENDPOINTS.AUTH.REFRESH && authFailureHandler && (
-            errorCode === 1003 || // TOKEN_EXPIRED
-            errorCode === 1004    // TOKEN_INVALID
-          )) {
-            authFailureHandler();
-          }
-          
-          // 不显示认证错误的弹窗，让用户体验更平滑
-        }
-        // 其他业务错误
-        else {
-          if (globalErrorHandler) {
-            const errorMessage = responseErrorMessage(response.data) || '操作失败';
-            globalErrorHandler(errorMessage, response.data);
-          }
-        }
-      }
+    const data = response.data;
+    if (isRecord(data) && data.success === false) {
+      if (data.code === 1003 || data.code === 1004) authFailureHandler?.();
+      else globalErrorHandler?.(responseErrorMessage(data) || '操作失败');
     }
-    
     return response;
   },
   (error: AxiosError) => {
     if (error.code === 'ERR_CANCELED') return Promise.reject(error);
-    console.error(`❌ API Error: ${error.response?.status} ${error.config?.url}`, error.response?.data);
-    
-    // 处理HTTP级别的认证失败 (401)
-    const responseData = isRecord(error.response?.data) ? error.response.data : undefined;
-    const isAuthError = error.response?.status === 401 || 
-      (responseData && 
-       typeof responseData.code === 'number' &&
-       responseData.code >= 1001 && 
-       responseData.code <= 1004);
-    
-    if (isAuthError) {
-      console.log('🔇 HTTP认证错误，静默处理:', error.response?.status, responseData?.message);
-      
-      // 对于令牌过期等情况，调用认证失败处理器
-      if (error.config?.url !== API_ENDPOINTS.AUTH.REFRESH && authFailureHandler && (
-        error.response?.status === 401 || // HTTP 401
-        responseData?.code === 1003 || // TOKEN_EXPIRED
-        responseData?.code === 1004    // TOKEN_INVALID
-      )) {
-        authFailureHandler();
-      }
-      
-      // 不显示认证错误的弹窗，直接跳转到登录页，让用户体验更平滑
-      return Promise.reject(error);
-    }
-    
-    // 处理其他错误（非认证错误才显示弹窗）
-    if (globalErrorHandler) {
-      const errorMessage = getErrorMessage(error);
-      globalErrorHandler(errorMessage, error.response?.data);
-    }
-    
+    const { status, code, message } = toApiError(error);
+    const url = error.config?.url;
+    if (status === 401 || code === 1003 || code === 1004) {
+      if (url !== API_ENDPOINTS.AUTH.REFRESH && url !== API_ENDPOINTS.AUTH.LOGIN &&
+          url !== API_ENDPOINTS.AUTH.LOGOUT) authFailureHandler?.();
+    } else if (url !== API_ENDPOINTS.AUTH.LOGIN) globalErrorHandler?.(message);
     return Promise.reject(error);
-  }
+  },
 );
-
-// 获取错误消息
-function getErrorMessage(error: unknown): string {
-  return toApiError(error).message;
-}
 
 // 基础API服务类
 class ApiService {
