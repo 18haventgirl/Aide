@@ -16,7 +16,6 @@ from core.database_core import DatabaseClient
 from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from core.vector_core import ChromaVectorClient
-from core.vector_core.models import VectorDocument, VectorDeleteFilter
 from ..models.note import Note, InvalidTagError
 from .user_service import UserService
 
@@ -136,6 +135,7 @@ class NoteService:
             note_tag = getattr(note, 'tag', '') or ''
             
             # 准备向量文档
+            from core.vector_core.models import VectorDocument
             vector_doc = VectorDocument(
                 id=f"note_{note.id}",
                 text=f"{note_title}\n{note_content}",
@@ -188,6 +188,7 @@ class NoteService:
                 return
             
             # 使用文档ID删除
+            from core.vector_core.models import VectorDeleteFilter
             delete_filter = VectorDeleteFilter(
                 user_id=str(user_id),
                 document_ids=[f"note_{note_id}"],

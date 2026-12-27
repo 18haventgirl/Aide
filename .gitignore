@@ -181,6 +181,8 @@ $RECYCLE.BIN/
 .playwright-cli/
 output/playwright/
 output/Aide-demo.html
+/output/Aide-*/
+/data/
 *.sqlite-*
 *.db-*
 

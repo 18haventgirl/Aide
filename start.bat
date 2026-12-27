@@ -1,8 +1,26 @@
 @echo off
 setlocal
-if exist "%~dp0logs\aide.cmd" (
-  call "%~dp0logs\aide.cmd" %*
-  exit /b %ERRORLEVEL%
+set "AIDE_CLI=%~dp0scripts\aide.py"
+if exist "%~dp0.venv-core\Scripts\python.exe" (
+  "%~dp0.venv-core\Scripts\python.exe" "%AIDE_CLI%" %*
+  goto finish
 )
-powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%~dp0启动Aide.ps1"
+where py.exe >nul 2>nul
+if not errorlevel 1 (
+  py.exe -3.11 "%AIDE_CLI%" %*
+  goto finish
+)
+where uv.exe >nul 2>nul
+if not errorlevel 1 (
+  uv.exe run --no-project --python 3.11 "%AIDE_CLI%" %*
+  goto finish
+)
+where python.exe >nul 2>nul
+if not errorlevel 1 (
+  python.exe "%AIDE_CLI%" %*
+  goto finish
+)
+echo Install Python 3.11 or uv first.
+exit /b 1
+:finish
 exit /b %ERRORLEVEL%
